@@ -135,6 +135,9 @@ export function sanitizeConfig(candidate: Record<string, unknown> | null | undef
   next.SHOW_PLAYER_TEXT = candidate.SHOW_PLAYER_TEXT === undefined
     ? DEFAULT_CONFIG.SHOW_PLAYER_TEXT
     : Boolean(candidate.SHOW_PLAYER_TEXT);
+  next.SHOW_LAST_SEEN_PLAYERS = candidate.SHOW_LAST_SEEN_PLAYERS === undefined
+    ? DEFAULT_CONFIG.SHOW_LAST_SEEN_PLAYERS
+    : Boolean(candidate.SHOW_LAST_SEEN_PLAYERS);
   next.SHOW_HORSE_TEXT = candidate.SHOW_HORSE_TEXT === undefined
     ? DEFAULT_CONFIG.SHOW_HORSE_TEXT
     : Boolean(candidate.SHOW_HORSE_TEXT);

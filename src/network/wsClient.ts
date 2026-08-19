@@ -23,6 +23,7 @@ export type SnapshotScopeName =
   | 'entities'
   | 'waypoints'
   | 'battleChunks'
+  | 'lastSeenPlayers'
   | 'playerMarks'
   | 'tabState'
   | 'connections';
@@ -47,6 +48,7 @@ type ScopeDebugCounts = {
   entities: number;
   waypoints: number;
   battleChunks: number;
+  lastSeenPlayers: number;
   playerMarks: number;
   tabReports: number;
   connections: number;
@@ -166,6 +168,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       entities: false,
       waypoints: false,
       battleChunks: false,
+      lastSeenPlayers: false,
       playerMarks: false,
       tabState: false,
       connections: false,
@@ -178,6 +181,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       entities: [],
       waypoints: [],
       battleChunks: [],
+      lastSeenPlayers: [],
       playerMarks: [],
       tabState: [],
       connections: [],
@@ -211,6 +215,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       'entities',
       'waypoints',
       'battleChunks',
+      'lastSeenPlayers',
       'playerMarks',
     ];
 
@@ -253,6 +258,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       'entities',
       'waypoints',
       'battleChunks',
+      'lastSeenPlayers',
       'playerMarks',
     ];
 
@@ -302,6 +308,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
         dirtyScopes.entities ||
         dirtyScopes.waypoints ||
         dirtyScopes.battleChunks ||
+        dirtyScopes.lastSeenPlayers ||
         dirtyScopes.playerMarks ||
         dirtyScopes.tabState ||
         dirtyScopes.connections,
@@ -335,6 +342,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       entities: getScopeCount(payload?.entities),
       waypoints: getScopeCount(payload?.waypoints),
       battleChunks: getScopeCount(payload?.battleChunks),
+      lastSeenPlayers: getScopeCount(payload?.lastSeenPlayers),
       playerMarks: getScopeCount(payload?.playerMarks),
       tabReports: getScopeCount(reports),
       connections: Array.isArray(payload?.connections) ? payload.connections.length : 0,
@@ -548,6 +556,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
         entities: (message.entities && typeof message.entities === 'object') ? message.entities : {},
         waypoints: (message.waypoints && typeof message.waypoints === 'object') ? message.waypoints : {},
         battleChunks: (message.battleChunks && typeof message.battleChunks === 'object') ? message.battleChunks : {},
+        lastSeenPlayers: (message.lastSeenPlayers && typeof message.lastSeenPlayers === 'object') ? message.lastSeenPlayers : {},
         playerMarks: (message.playerMarks && typeof message.playerMarks === 'object') ? message.playerMarks : {},
         tabState: (message.tabState && typeof message.tabState === 'object') ? message.tabState : { enabled: false, reports: {}, groups: [] },
         connections: Array.isArray(message.connections) ? message.connections : [],
@@ -595,6 +604,21 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     latestSnapshot.entities = applyScopePatchMap(latestSnapshot.entities, message.entities, ['x', 'y', 'z', 'dimension']);
     latestSnapshot.waypoints = applyScopePatchMap(latestSnapshot.waypoints, message.waypoints);
     latestSnapshot.battleChunks = applyScopePatchMap(latestSnapshot.battleChunks, message.battleChunks, ['chunkX', 'chunkZ', 'dimension', 'colorRaw']);
+    latestSnapshot.lastSeenPlayers = applyScopePatchMap(
+      latestSnapshot.lastSeenPlayers,
+      message.lastSeenPlayers,
+      [
+        'x',
+        'y',
+        'z',
+        'dimension',
+        'playerName',
+        'playerUUID',
+        'lastSeenAtUtcMs',
+        'positionObservedAtUtcMs',
+        'offlineDetectedAtUtcMs',
+      ],
+    ) as WebMapSnapshot['lastSeenPlayers'];
     latestSnapshot.playerMarks = applyScopePatchMap(latestSnapshot.playerMarks, message.playerMarks);
     pruneBattleChunkMetaCache();
 
@@ -698,6 +722,10 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       try { clearTimeout(reconnectTimer); } catch (_) {}
       reconnectTimer = null;
     }
+    latestSnapshot = createEmptyWebMapSnapshot();
+    try {
+      deps.onSnapshotChanged(latestSnapshot, buildFullSnapshotChangeSet(latestSnapshot, 0));
+    } catch (_) {}
   }
 
   function prepareForPageUnload() {
@@ -927,6 +955,10 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       wsConnected = false;
       webMapWs = null;
       clearBattleChunkMetaTimer();
+      latestSnapshot = createEmptyWebMapSnapshot();
+      try {
+        deps.onSnapshotChanged(latestSnapshot, buildFullSnapshotChangeSet(latestSnapshot, 0));
+      } catch (_) {}
       recordCloseEvent(event);
       if (!manualWsClose && !pageUnloading && !reconnectSuppressedByVersionIncompatibility) {
         scheduleReconnect();

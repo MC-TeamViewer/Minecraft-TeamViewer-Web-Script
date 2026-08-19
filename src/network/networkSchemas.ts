@@ -96,6 +96,18 @@ export type BattleChunkData = {
   reporterId?: string | null;
 };
 
+export type LastSeenPlayerData = {
+  x: number;
+  y: number;
+  z: number;
+  dimension: string;
+  playerName: string;
+  playerUUID: string;
+  lastSeenAtUtcMs: bigint;
+  positionObservedAtUtcMs: bigint;
+  offlineDetectedAtUtcMs: bigint;
+};
+
 export const PLAYER_DATA_RELIABILITY: Record<string, boolean> = {
   x: false,
   y: false,
@@ -195,11 +207,14 @@ export type BattleChunkNode = {
   data?: BattleChunkData;
 } | BattleChunkData;
 
+export type LastSeenPlayerNode = LastSeenPlayerData;
+
 export type WebMapSnapshot = {
   players: Record<string, PlayerNode>;
   entities: Record<string, EntityNode>;
   waypoints: Record<string, WaypointNode>;
   battleChunks: Record<string, BattleChunkNode>;
+  lastSeenPlayers: Record<string, LastSeenPlayerNode>;
   playerMarks: Record<string, any>;
   tabState: { enabled: boolean; roomCode?: string; reports: Record<string, any>; groups: any[] };
   connections: string[];
@@ -239,6 +254,7 @@ export type SnapshotFullInboundPacket = {
   entities?: Record<string, EntityNode>;
   waypoints?: Record<string, WaypointNode>;
   battleChunks?: Record<string, BattleChunkNode>;
+  lastSeenPlayers?: Record<string, LastSeenPlayerNode>;
   playerMarks?: Record<string, unknown>;
   tabState?: { enabled: boolean; roomCode?: string; reports: Record<string, any>; groups: any[] };
   connections?: string[];
@@ -266,6 +282,7 @@ export type PatchInboundPacket = {
   entities?: ScopePatch;
   waypoints?: ScopePatch;
   battleChunks?: ScopePatch;
+  lastSeenPlayers?: ScopePatch;
   playerMarks?: ScopePatch;
   meta?: Record<string, unknown>;
   server_time?: number | null;
@@ -292,6 +309,7 @@ export function createEmptyWebMapSnapshotModel(): WebMapSnapshot {
     entities: {},
     waypoints: {},
     battleChunks: {},
+    lastSeenPlayers: {},
     playerMarks: {},
     tabState: { enabled: false, roomCode: '', reports: {}, groups: [] },
     connections: [],

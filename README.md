@@ -15,6 +15,7 @@
 当前主要用途：
 
 - 显示远程玩家投影
+- 可选显示玩家最后出现的位置和 UTC 时间（默认关闭）
 - 显示共享路标、战术标记和战局区块
 - 提供浏览器侧的配置面板、配置导入导出和连接控制
 
@@ -53,7 +54,7 @@
 
 仓库内可直接导入的脚本产物：
 
-- `build-artifacts/team-view-relay-web-script-v0.4.9-proto0.6.1.user.js`
+- `build-artifacts/team-view-relay-web-script-v0.4.12-proto0.6.4.user.js`
 
 也可以自行构建后，导入 `dist/*.user.js`。
 

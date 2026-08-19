@@ -295,6 +295,7 @@ import { createSettingsUi } from './ui/settingsUi';
       entitiesInSnapshot: snapshot && typeof snapshot.entities === 'object' ? Object.keys(snapshot.entities).length : 0,
       waypointsInSnapshot: snapshot && typeof snapshot.waypoints === 'object' ? Object.keys(snapshot.waypoints).length : 0,
       battleChunksInSnapshot: snapshot && typeof snapshot.battleChunks === 'object' ? Object.keys(snapshot.battleChunks).length : 0,
+      lastSeenPlayersInSnapshot: snapshot && typeof snapshot.lastSeenPlayers === 'object' ? Object.keys(snapshot.lastSeenPlayers).length : 0,
       tabReports: snapshot && snapshot.tabState && typeof snapshot.tabState.reports === 'object'
         ? Object.keys(snapshot.tabState.reports).length
         : 0,
@@ -428,6 +429,7 @@ import { createSettingsUi } from './ui/settingsUi';
         entitiesInSnapshot: 0,
         waypointsInSnapshot: 0,
         battleChunksInSnapshot: 0,
+        lastSeenPlayersInSnapshot: 0,
         connections: 0,
         mapReady: false,
         hasLeafletRef: false,
@@ -997,13 +999,14 @@ import { createSettingsUi } from './ui/settingsUi';
     const mapDebug = mapProjection.getDebugState();
     const scopeCounts = getSnapshotScopeCounts(snapshot);
     const onlinePlayersFromTab = getTabOnlinePlayerCount();
-    const renderedObjects = mapDebug.markers + mapDebug.waypoints + mapDebug.battleChunks;
+    const renderedObjects = mapDebug.markers + mapDebug.lastSeenMarkers + mapDebug.waypoints + mapDebug.battleChunks;
     const dimensionStats = getDimensionStats(snapshot, CONFIG.TARGET_DIMENSION);
     const totalSnapshotObjects =
       scopeCounts.playersInSnapshot +
       scopeCounts.entitiesInSnapshot +
       scopeCounts.waypointsInSnapshot +
-      scopeCounts.battleChunksInSnapshot;
+      scopeCounts.battleChunksInSnapshot +
+      scopeCounts.lastSeenPlayersInSnapshot;
     const diagnosis: string[] = [];
 
     if ((onlinePlayersFromTab > 0 || scopeCounts.tabReports > 0) && totalSnapshotObjects <= 0) {
@@ -1044,6 +1047,7 @@ import { createSettingsUi } from './ui/settingsUi';
         entitiesInSnapshot: scopeCounts.entitiesInSnapshot,
         waypointsInSnapshot: scopeCounts.waypointsInSnapshot,
         battleChunksInSnapshot: scopeCounts.battleChunksInSnapshot,
+        lastSeenPlayersInSnapshot: scopeCounts.lastSeenPlayersInSnapshot,
         connections: scopeCounts.connections,
         mapReady: Boolean(mapDebug.mapReady),
         hasLeafletRef: Boolean(mapDebug.hasLeafletRef),

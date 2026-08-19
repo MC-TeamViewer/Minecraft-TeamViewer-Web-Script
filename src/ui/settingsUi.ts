@@ -65,6 +65,7 @@ type DebugSummaryState = {
   entitiesInSnapshot: number;
   waypointsInSnapshot: number;
   battleChunksInSnapshot: number;
+  lastSeenPlayersInSnapshot: number;
   connections: number;
   mapReady: boolean;
   hasLeafletRef: boolean;
@@ -175,6 +176,7 @@ function createDefaultDebugState(): DebugState {
       entitiesInSnapshot: 0,
       waypointsInSnapshot: 0,
       battleChunksInSnapshot: 0,
+      lastSeenPlayersInSnapshot: 0,
       connections: 0,
       mapReady: false,
       hasLeafletRef: false,
@@ -249,6 +251,7 @@ type OverlayFormState = {
   SHOW_CAPTURE_INFO: boolean;
   SHOW_PLAYER_ICON: boolean;
   SHOW_PLAYER_TEXT: boolean;
+  SHOW_LAST_SEEN_PLAYERS: boolean;
   SHOW_HORSE_TEXT: boolean;
   SHOW_HORSE_ENTITIES: boolean;
   SHOW_LABEL_TEAM_INFO: boolean;
@@ -299,6 +302,7 @@ function createDefaultFormState(): OverlayFormState {
     SHOW_CAPTURE_INFO: true,
     SHOW_PLAYER_ICON: true,
     SHOW_PLAYER_TEXT: true,
+    SHOW_LAST_SEEN_PLAYERS: false,
     SHOW_HORSE_TEXT: true,
     SHOW_HORSE_ENTITIES: true,
     SHOW_LABEL_TEAM_INFO: true,
@@ -686,6 +690,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     state.form.SHOW_CAPTURE_INFO = Boolean(config.SHOW_CAPTURE_INFO);
     state.form.SHOW_PLAYER_ICON = Boolean(config.SHOW_PLAYER_ICON);
     state.form.SHOW_PLAYER_TEXT = Boolean(config.SHOW_PLAYER_TEXT);
+    state.form.SHOW_LAST_SEEN_PLAYERS = Boolean(config.SHOW_LAST_SEEN_PLAYERS);
     state.form.SHOW_HORSE_TEXT = Boolean(config.SHOW_HORSE_TEXT);
     state.form.SHOW_HORSE_ENTITIES = Boolean(config.SHOW_HORSE_ENTITIES);
     state.form.SHOW_LABEL_TEAM_INFO = Boolean(config.SHOW_LABEL_TEAM_INFO);
@@ -741,6 +746,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
       SHOW_CAPTURE_INFO: state.form.SHOW_CAPTURE_INFO,
       SHOW_PLAYER_ICON: state.form.SHOW_PLAYER_ICON,
       SHOW_PLAYER_TEXT: state.form.SHOW_PLAYER_TEXT,
+      SHOW_LAST_SEEN_PLAYERS: state.form.SHOW_LAST_SEEN_PLAYERS,
       SHOW_HORSE_TEXT: state.form.SHOW_HORSE_TEXT,
       SHOW_HORSE_ENTITIES: state.form.SHOW_HORSE_ENTITIES,
       SHOW_LABEL_TEAM_INFO: state.form.SHOW_LABEL_TEAM_INFO,

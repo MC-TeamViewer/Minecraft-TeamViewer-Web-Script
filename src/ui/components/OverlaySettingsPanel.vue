@@ -61,6 +61,7 @@ type OverlayUiState = {
     SHOW_CAPTURE_INFO: boolean;
     SHOW_PLAYER_ICON: boolean;
     SHOW_PLAYER_TEXT: boolean;
+    SHOW_LAST_SEEN_PLAYERS: boolean;
     SHOW_HORSE_TEXT: boolean;
     SHOW_HORSE_ENTITIES: boolean;
     SHOW_LABEL_TEAM_INFO: boolean;
@@ -118,6 +119,7 @@ type OverlayUiState = {
       entitiesInSnapshot: number;
       waypointsInSnapshot: number;
       battleChunksInSnapshot: number;
+      lastSeenPlayersInSnapshot: number;
       connections: number;
       mapReady: boolean;
       hasLeafletRef: boolean;
@@ -654,6 +656,7 @@ function formatDimensionBucket(item: {
       <label class="n-check"><input v-model="state.form.SHOW_CAPTURE_INFO" @change="triggerAutoApply" id="nodemc-overlay-show-capture-info" type="checkbox" />显示插旗信息</label>
       <label class="n-check"><input v-model="state.form.SHOW_PLAYER_ICON" @change="triggerAutoApply" id="nodemc-overlay-show-icon" type="checkbox" />显示玩家图标（图标中心对准玩家坐标）</label>
       <label class="n-check"><input v-model="state.form.SHOW_PLAYER_TEXT" @change="triggerAutoApply" id="nodemc-overlay-show-text" type="checkbox" />显示玩家文字信息（仅文字时左端对准玩家坐标）</label>
+      <label class="n-check"><input v-model="state.form.SHOW_LAST_SEEN_PLAYERS" @change="triggerAutoApply" id="nodemc-overlay-show-last-seen" type="checkbox" />显示玩家最后出现位置和 UTC 时间</label>
       <label class="n-check"><input v-model="state.form.SHOW_WAYPOINT_ICON" @change="triggerAutoApply" id="nodemc-overlay-show-waypoint-icon" type="checkbox" />显示报点图标（图标中心对准报点坐标）</label>
       <label class="n-check"><input v-model="state.form.SHOW_WAYPOINT_TEXT" @change="triggerAutoApply" id="nodemc-overlay-show-waypoint-text" type="checkbox" />显示报点文字（文字左端对准报点坐标，带浅色半透明背景）</label>
       <label class="n-check"><input v-model="state.form.SHOW_HORSE_ENTITIES" @change="triggerAutoApply" id="nodemc-overlay-show-horse-entities" type="checkbox" />是否显示马实体</label>
@@ -885,6 +888,10 @@ function formatDimensionBucket(item: {
         <div class="n-debug-metric-card">
           <span>战局区块</span>
           <strong>{{ state.debug.summary.battleChunksInSnapshot }}</strong>
+        </div>
+        <div class="n-debug-metric-card">
+          <span>最后出现记录</span>
+          <strong>{{ state.debug.summary.lastSeenPlayersInSnapshot }}</strong>
         </div>
         <div class="n-debug-metric-card">
           <span>连接来源</span>

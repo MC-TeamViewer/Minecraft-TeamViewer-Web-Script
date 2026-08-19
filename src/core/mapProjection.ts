@@ -67,6 +67,9 @@ export function createMapProjection(deps: MapProjectionDeps) {
   const markersById = new Map<string, any>();
   const markerGeometryMemoById = new Map<string, string>();
   const markerRenderMemoById = new Map<string, string>();
+  const lastSeenMarkersById = new Map<string, any>();
+  const lastSeenGeometryMemoById = new Map<string, string>();
+  const lastSeenRenderMemoById = new Map<string, string>();
   const waypointsById = new Map<string, any>();
   const waypointGeometryMemoById = new Map<string, string>();
   const waypointRenderMemoById = new Map<string, string>();
@@ -1809,6 +1812,124 @@ export function createMapProjection(deps: MapProjectionDeps) {
     markerRenderMemoById.set(playerId, visualMemo);
   }
 
+  function formatUtcTimestamp(value: unknown) {
+    const millis = typeof value === 'bigint' ? Number(value) : Number(value);
+    if (!Number.isFinite(millis) || millis < 0) return '未知时间';
+    try {
+      return new Date(millis).toISOString().replace('.000Z', 'Z');
+    } catch (_) {
+      return '未知时间';
+    }
+  }
+
+  function normalizedIdentity(value: unknown) {
+    return String(value || '').trim().toLowerCase().replace(/-/g, '');
+  }
+
+  function removeLastSeenMarker(playerId: string) {
+    const marker = lastSeenMarkersById.get(playerId);
+    if (marker) {
+      try { marker.remove(); } catch (_) {}
+    }
+    lastSeenMarkersById.delete(playerId);
+    lastSeenGeometryMemoById.delete(playerId);
+    lastSeenRenderMemoById.delete(playerId);
+  }
+
+  function clearLastSeenMarkers() {
+    for (const playerId of Array.from(lastSeenMarkersById.keys())) {
+      removeLastSeenMarker(playerId);
+    }
+  }
+
+  function upsertLastSeenMarker(map: any, playerId: string, data: any) {
+    const latLng = worldToLatLng(map, data.x, data.z);
+    const lastSeenUtc = formatUtcTimestamp(data.lastSeenAtUtcMs);
+    const sampledUtc = formatUtcTimestamp(data.positionObservedAtUtcMs);
+    const offlineUtc = formatUtcTimestamp(data.offlineDetectedAtUtcMs);
+    const name = escapeHtml(String(data.playerName || data.playerUUID || playerId));
+    const label = escapeHtml(lastSeenUtc);
+    const tooltip = [
+      `<strong>${name}</strong>`,
+      `最后在线: ${escapeHtml(lastSeenUtc)}`,
+      `坐标采样: ${escapeHtml(sampledUtc)}`,
+      `检测下线: ${escapeHtml(offlineUtc)}`,
+      `坐标: ${Math.round(data.x)}, ${Math.round(data.y)}, ${Math.round(data.z)}`,
+    ].join('<br>');
+    const html = `<div class="nodemc-player-anchor" style="opacity:.78">`
+      + `<span class="n-icon" style="background:#6b7280;color:#fff;border:1px solid #f59e0b;width:10px;height:10px;line-height:10px"></span>`
+      + `<span class="n-label" style="left:14px;border-color:#f59e0b;background:rgba(31,41,55,.82);color:#fef3c7;font-size:11px">[最后出现] ${name} ${label}</span>`
+      + `</div>`;
+    const geometryMemo = buildLatLngMemo(latLng);
+    const visualMemo = buildMarkerVisualMemo(500, html + tooltip);
+    const existing = lastSeenMarkersById.get(playerId);
+
+    if (existing) {
+      try {
+        if (lastSeenGeometryMemoById.get(playerId) !== geometryMemo) {
+          existing.setLatLng(latLng);
+        }
+        if (lastSeenRenderMemoById.get(playerId) !== visualMemo) {
+          existing.setIcon(leafletRef.divIcon({ className: '', html, iconSize: [0, 0], iconAnchor: [0, 0] }));
+          existing.bindTooltip(tooltip, { direction: 'top', opacity: 0.95 });
+        }
+        lastSeenGeometryMemoById.set(playerId, geometryMemo);
+        lastSeenRenderMemoById.set(playerId, visualMemo);
+        return;
+      } catch (_) {
+        removeLastSeenMarker(playerId);
+      }
+    }
+
+    const marker = leafletRef.marker(latLng, {
+      icon: leafletRef.divIcon({ className: '', html, iconSize: [0, 0], iconAnchor: [0, 0] }),
+      zIndexOffset: 500,
+      interactive: true,
+      keyboard: false,
+    });
+    marker.bindTooltip(tooltip, { direction: 'top', opacity: 0.95 });
+    marker.addTo(map);
+    lastSeenMarkersById.set(playerId, marker);
+    lastSeenGeometryMemoById.set(playerId, geometryMemo);
+    lastSeenRenderMemoById.set(playerId, visualMemo);
+  }
+
+  function rebuildLastSeenMarkers(map: any, snapshot: any, wantedDim: string) {
+    if (!Boolean(CONFIG.SHOW_LAST_SEEN_PLAYERS)) {
+      clearLastSeenMarkers();
+      return;
+    }
+    const onlineIdentities = new Set<string>();
+    const players = snapshot && typeof snapshot.players === 'object' ? snapshot.players : {};
+    for (const [playerId, rawNode] of Object.entries(players)) {
+      const data = getPlayerDataNode(rawNode);
+      onlineIdentities.add(normalizedIdentity(playerId));
+      if (data) onlineIdentities.add(normalizedIdentity(data.playerUUID));
+    }
+
+    const nextIds = new Set<string>();
+    const history = snapshot && typeof snapshot.lastSeenPlayers === 'object'
+      ? snapshot.lastSeenPlayers
+      : {};
+    for (const [playerId, rawNode] of Object.entries(history)) {
+      const data = getPlayerDataNode(rawNode);
+      if (!data) continue;
+      const identity = normalizedIdentity(data.playerUUID || playerId);
+      if (onlineIdentities.has(identity)) continue;
+      const dim = normalizeDimension(data.dimension);
+      if (wantedDim && dim !== wantedDim) continue;
+      const x = readNumber(data.x);
+      const y = readNumber(data.y);
+      const z = readNumber(data.z);
+      if (x === null || y === null || z === null) continue;
+      nextIds.add(String(playerId));
+      upsertLastSeenMarker(map, String(playerId), { ...data, x, y, z });
+    }
+    for (const playerId of Array.from(lastSeenMarkersById.keys())) {
+      if (!nextIds.has(playerId)) removeLastSeenMarker(playerId);
+    }
+  }
+
   function upsertReporterEffects(map: any, playerId: string, payload: any, isReporter: boolean) {
     const existing = reporterEffectsById.get(playerId) || { vision: null, chunkArea: null };
 
@@ -2283,6 +2404,8 @@ export function createMapProjection(deps: MapProjectionDeps) {
       }
     }
 
+    rebuildLastSeenMarkers(map, snapshot, wantedDim);
+
     const entities = snapshot && typeof snapshot === 'object' ? snapshot.entities : null;
     if (CONFIG.SHOW_HORSE_ENTITIES && entities && typeof entities === 'object') {
       for (const [entityId, rawNode] of Object.entries(entities)) {
@@ -2411,6 +2534,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
   function syncOverlayState() {
     const overlayState = {
       playersOnMap: markersById.size,
+      lastSeenPlayersOnMap: lastSeenMarkersById.size,
       waypointsOnMap: waypointsById.size,
       battleChunksOnMap: battleChunkLayersById.size,
       source: CONFIG.ADMIN_WS_URL,
@@ -2711,6 +2835,10 @@ export function createMapProjection(deps: MapProjectionDeps) {
       rebuildArmorStandPairMarkers(map, snapshot, wantedDim);
     }
 
+    if (changeSet.dirtyScopes.players || changeSet.dirtyScopes.lastSeenPlayers) {
+      rebuildLastSeenMarkers(map, snapshot, wantedDim);
+    }
+
     if (changeSet.dirtyScopes.waypoints || changeSet.dirtyScopes.players || changeSet.dirtyScopes.entities) {
       rebuildVisibleWaypoints(map, snapshot, wantedDim);
     }
@@ -2796,6 +2924,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
   function getCounts() {
     return {
       markers: markersById.size,
+      lastSeenMarkers: lastSeenMarkersById.size,
       waypoints: waypointsById.size,
       battleChunks: battleChunkLayersById.size,
     };
@@ -2865,6 +2994,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
       lastApplyDurationMs,
       lastApplyMode,
       markers: markersById.size,
+      lastSeenMarkers: lastSeenMarkersById.size,
       waypoints: waypointsById.size,
       battleChunks: battleChunkLayersById.size,
       markerPositionOnlyUpdates: renderCounters.markerPositionOnlyUpdates,
@@ -2891,6 +3021,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     markersById.clear();
     markerGeometryMemoById.clear();
     markerRenderMemoById.clear();
+    clearLastSeenMarkers();
 
     for (const m of waypointsById.values()) {
       try { m.remove(); } catch (_) {}
