@@ -1,6 +1,6 @@
 {
   "name": "team-view-relay-web-script",
-  "version": "0.4.13",
+  "version": "0.4.14",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,7 +9,8 @@
     "dev": "vite",
     "prebuild": "pnpm proto:generate",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run"
   },
   "devDependencies": {
     "@bufbuild/protoc-gen-es": "^2.11.0",
@@ -17,6 +18,7 @@
     "typescript": "^5.9.3",
     "vite": "^7.3.1",
     "vite-plugin-monkey": "^7.1.9",
+    "vitest": "^3.2.4",
     "vue": "^3.5.18"
   },
   "pnpm": {

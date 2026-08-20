@@ -353,6 +353,14 @@ export function createSettingsUi(deps: SettingsUiDeps) {
   let panelVisible = false;
 
   let vueApp: App<Element> | null = null;
+  let lifecycleStarted = false;
+  let lifecycleObserver: MutationObserver | null = null;
+  let uiIntegrityObserver: MutationObserver | null = null;
+  let observedBody: HTMLElement | null | undefined;
+  let integrityRafId: number | null = null;
+  let mountRafId: number | null = null;
+  let resizeRafId: number | null = null;
+  let titleBindRafId: number | null = null;
 
   const state = reactive({
     page: 'main' as UiPage,
@@ -404,15 +412,29 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     return root.getElementById(id) as T | null;
   }
 
+  function syncFabState() {
+    const fab = byId<HTMLButtonElement>('nodemc-overlay-fab');
+    if (!fab) return;
+    fab.textContent = panelVisible ? '×' : '⚙';
+    fab.title = panelVisible ? '关闭 TeamViewRelay Overlay 设置' : '打开 TeamViewRelay Overlay 设置';
+    fab.setAttribute('aria-label', fab.title);
+    fab.setAttribute('aria-expanded', String(panelVisible));
+  }
+
   function setPanelVisible(visible: boolean) {
-    const panel = byId('nodemc-overlay-panel');
-    if (!panel) return;
+    const previous = panelVisible;
     panelVisible = Boolean(visible);
-    panel.style.display = panelVisible ? 'block' : 'none';
+    const panel = byId('nodemc-overlay-panel');
+    if (panel) {
+      panel.style.display = panelVisible ? 'block' : 'none';
+    }
+    syncFabState();
     if (!panelVisible) {
       state.playerListVisible = false;
     }
-    deps.onPanelVisibilityChanged?.(panelVisible);
+    if (previous !== panelVisible) {
+      deps.onPanelVisibilityChanged?.(panelVisible);
+    }
   }
 
   function updatePanelPositionNearFab() {
@@ -425,13 +447,25 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     const panelHeight = panel.offsetHeight || 280;
     const margin = 10;
 
-    let left = fabRect.left - panelWidth + fabRect.width;
-    let top = fabRect.top - panelHeight - margin;
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const maxLeft = Math.max(margin, viewportWidth - panelWidth - margin);
+    const maxTop = Math.max(margin, viewportHeight - panelHeight - margin);
+    const spaceAbove = fabRect.top - margin;
+    const spaceBelow = viewportHeight - fabRect.bottom - margin;
 
-    if (left < margin) left = margin;
-    if (left + panelWidth > window.innerWidth - margin) left = window.innerWidth - panelWidth - margin;
-    if (top < margin) top = Math.min(window.innerHeight - panelHeight - margin, fabRect.bottom + margin);
-    if (top < margin) top = margin;
+    let left = Math.min(maxLeft, Math.max(margin, fabRect.right - panelWidth));
+    let top: number;
+    if (spaceAbove >= panelHeight) {
+      top = fabRect.top - panelHeight - margin;
+    } else if (spaceBelow >= panelHeight) {
+      top = fabRect.bottom + margin;
+    } else if (spaceAbove >= spaceBelow) {
+      top = Math.max(margin, fabRect.top - panelHeight - margin);
+    } else {
+      top = Math.min(maxTop, fabRect.bottom + margin);
+    }
+    top = Math.min(maxTop, Math.max(margin, top));
 
     panel.style.left = `${Math.round(left)}px`;
     panel.style.top = `${Math.round(top)}px`;
@@ -486,6 +520,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     vueApp = createApp(OverlaySettingsPanel, {
       state,
       actions: {
+        onClosePanel: () => setPanelVisible(false),
         onAutoApply: deps.onAutoApply,
         onSave: deps.onSave,
         onSaveAdvanced: deps.onSaveAdvanced,
@@ -516,25 +551,33 @@ export function createSettingsUi(deps: SettingsUiDeps) {
 
   function injectSettingsUi() {
     if (uiMounted || !document.body) return;
-    uiMounted = true;
 
     let host = getRootHost();
-    if (!host) {
-      host = document.createElement('div');
-      host.id = ROOT_HOST_ID;
-      document.body.appendChild(host);
+    if (host) {
+      try {
+        host.remove();
+      } catch (_) {}
     }
-    const shadowRoot = host.shadowRoot || host.attachShadow({ mode: 'open' });
+    host = document.createElement('div');
+    host.id = ROOT_HOST_ID;
+    document.body.appendChild(host);
+    const shadowRoot = host.attachShadow({ mode: 'open' });
+    uiIntegrityObserver?.disconnect();
+    uiIntegrityObserver?.observe(shadowRoot, { childList: true });
 
     const style = document.createElement('style');
     style.id = 'nodemc-overlay-ui-style';
     style.textContent = deps.uiStyleText;
     shadowRoot.appendChild(style);
 
-    const fab = document.createElement('div');
+    const fab = document.createElement('button');
     fab.id = 'nodemc-overlay-fab';
+    fab.type = 'button';
     fab.textContent = '⚙';
-    fab.title = 'TeamViewRelay Overlay 设置';
+    fab.title = '打开 TeamViewRelay Overlay 设置';
+    fab.setAttribute('aria-label', fab.title);
+    fab.setAttribute('aria-controls', 'nodemc-overlay-panel');
+    fab.setAttribute('aria-expanded', 'false');
 
     const panel = document.createElement('div');
     panel.id = 'nodemc-overlay-panel';
@@ -542,7 +585,10 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     shadowRoot.appendChild(fab);
     shadowRoot.appendChild(panel);
 
+    uiMounted = true;
+    panelVisible = false;
     mountVueUi(shadowRoot);
+    syncFabState();
 
     const initialRect = fab.getBoundingClientRect();
     setFabPosition(initialRect.left, initialRect.top);
@@ -612,9 +658,11 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     fab.addEventListener('pointermove', moveDrag);
 
     const bindTitleDrag = () => {
+      titleBindRafId = null;
+      if (!uiMounted || !fab.isConnected || !panel.isConnected) return;
       const titleBar = byId('nodemc-overlay-title');
       if (!titleBar) {
-        PAGE.requestAnimationFrame(bindTitleDrag);
+        titleBindRafId = PAGE.requestAnimationFrame(bindTitleDrag);
         return;
       }
       titleBar.addEventListener('pointerdown', (event) => {
@@ -642,17 +690,130 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     state.page = 'main';
   }
 
-  function mountWhenReady() {
-    if (uiMounted) return;
+  function isUiIntact() {
+    const host = getRootHost();
+    const root = host?.shadowRoot;
+    return Boolean(
+      uiMounted &&
+      host?.isConnected &&
+      host.parentElement === document.body &&
+      root?.getElementById('nodemc-overlay-ui-style') &&
+      root.getElementById('nodemc-overlay-fab') &&
+      root.getElementById('nodemc-overlay-panel') &&
+      root.getElementById('nodemc-overlay-vue-root')
+    );
+  }
+
+  function unmountVueUi() {
+    try {
+      vueApp?.unmount();
+    } catch (_) {}
+    vueApp = null;
+  }
+
+  function recoverUiIfNeeded() {
+    integrityRafId = null;
+    if (!lifecycleStarted) return;
     if (!document.body) {
-      PAGE.requestAnimationFrame(mountWhenReady);
+      mountWhenReady();
+      return;
+    }
+    if (isUiIntact()) return;
+
+    if (titleBindRafId !== null) {
+      PAGE.cancelAnimationFrame(titleBindRafId);
+      titleBindRafId = null;
+    }
+    unmountVueUi();
+    try {
+      getRootHost()?.remove();
+    } catch (_) {}
+    const wasVisible = panelVisible;
+    panelVisible = false;
+    state.playerListVisible = false;
+    uiMounted = false;
+    if (wasVisible) {
+      deps.onPanelVisibilityChanged?.(false);
+    }
+    injectSettingsUi();
+  }
+
+  function scheduleIntegrityCheck() {
+    if (!lifecycleStarted || integrityRafId !== null) return;
+    integrityRafId = PAGE.requestAnimationFrame(recoverUiIfNeeded);
+  }
+
+  function observeDocumentHosts() {
+    if (!lifecycleObserver || !document.documentElement) return;
+    const nextBody = document.body;
+    if (observedBody === nextBody) return;
+    lifecycleObserver.disconnect();
+    lifecycleObserver.observe(document.documentElement, { childList: true });
+    if (nextBody) {
+      lifecycleObserver.observe(nextBody, { childList: true });
+    }
+    observedBody = nextBody;
+  }
+
+  function onDocumentMutation() {
+    observeDocumentHosts();
+    scheduleIntegrityCheck();
+  }
+
+  function onViewportResize() {
+    if (resizeRafId !== null) return;
+    resizeRafId = PAGE.requestAnimationFrame(() => {
+      resizeRafId = null;
+      if (!isUiIntact()) {
+        scheduleIntegrityCheck();
+        return;
+      }
+      const fab = byId('nodemc-overlay-fab');
+      if (!fab) return;
+      const rect = fab.getBoundingClientRect();
+      setFabPosition(rect.left, rect.top, false);
+      if (panelVisible) updatePanelPositionNearFab();
+    });
+  }
+
+  function onDocumentKeyDown(event: KeyboardEvent) {
+    if (event.key === 'Escape' && panelVisible) {
+      setPanelVisible(false);
+    }
+  }
+
+  function startLifecycleMonitoring() {
+    if (lifecycleStarted) return;
+    lifecycleStarted = true;
+    lifecycleObserver = new MutationObserver(onDocumentMutation);
+    uiIntegrityObserver = new MutationObserver(scheduleIntegrityCheck);
+    observeDocumentHosts();
+    PAGE.addEventListener('resize', onViewportResize);
+    PAGE.addEventListener('pageshow', scheduleIntegrityCheck);
+    document.addEventListener('keydown', onDocumentKeyDown);
+  }
+
+  function mountWhenReady() {
+    startLifecycleMonitoring();
+    if (isUiIntact()) return;
+    if (uiMounted) {
+      scheduleIntegrityCheck();
+      return;
+    }
+    if (!document.body) {
+      if (mountRafId === null) {
+        mountRafId = PAGE.requestAnimationFrame(() => {
+          mountRafId = null;
+          mountWhenReady();
+        });
+      }
       return;
     }
     injectSettingsUi();
   }
 
   function isMounted() {
-    return Boolean(byId('nodemc-overlay-panel'));
+    return isUiIntact();
   }
 
   function updateStatus(
@@ -893,28 +1054,29 @@ export function createSettingsUi(deps: SettingsUiDeps) {
   }
 
   function cleanup() {
-    try {
-      if (vueApp) {
-        vueApp.unmount();
-        vueApp = null;
-      }
-    } catch (_) {}
+    lifecycleStarted = false;
+    lifecycleObserver?.disconnect();
+    lifecycleObserver = null;
+    uiIntegrityObserver?.disconnect();
+    uiIntegrityObserver = null;
+    observedBody = undefined;
+    PAGE.removeEventListener('resize', onViewportResize);
+    PAGE.removeEventListener('pageshow', scheduleIntegrityCheck);
+    document.removeEventListener('keydown', onDocumentKeyDown);
+    for (const rafId of [integrityRafId, mountRafId, resizeRafId, titleBindRafId]) {
+      if (rafId !== null) PAGE.cancelAnimationFrame(rafId);
+    }
+    integrityRafId = null;
+    mountRafId = null;
+    resizeRafId = null;
+    titleBindRafId = null;
+    unmountVueUi();
     try {
       const host = getRootHost();
       if (host) host.remove();
     } catch (_) {}
-    try {
-      const s = document.getElementById('nodemc-overlay-ui-style');
-      if (s) s.remove();
-    } catch (_) {}
-    try {
-      const fab = document.getElementById('nodemc-overlay-fab');
-      if (fab) fab.remove();
-    } catch (_) {}
-    try {
-      const panel = document.getElementById('nodemc-overlay-panel');
-      if (panel) panel.remove();
-    } catch (_) {}
+    panelVisible = false;
+    state.playerListVisible = false;
     uiMounted = false;
   }
 

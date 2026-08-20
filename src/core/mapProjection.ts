@@ -1812,11 +1812,11 @@ export function createMapProjection(deps: MapProjectionDeps) {
     markerRenderMemoById.set(playerId, visualMemo);
   }
 
-  function formatUtcTimestamp(value: unknown) {
+  function formatLocalTimestamp(value: unknown) {
     const millis = typeof value === 'bigint' ? Number(value) : Number(value);
     if (!Number.isFinite(millis) || millis < 0) return '未知时间';
     try {
-      return new Date(millis).toISOString().replace('.000Z', 'Z');
+      return new Date(millis).toLocaleString();
     } catch (_) {
       return '未知时间';
     }
@@ -1844,16 +1844,16 @@ export function createMapProjection(deps: MapProjectionDeps) {
 
   function upsertLastSeenMarker(map: any, playerId: string, data: any) {
     const latLng = worldToLatLng(map, data.x, data.z);
-    const lastSeenUtc = formatUtcTimestamp(data.lastSeenAtUtcMs);
-    const sampledUtc = formatUtcTimestamp(data.positionObservedAtUtcMs);
-    const offlineUtc = formatUtcTimestamp(data.offlineDetectedAtUtcMs);
+    const lastSeenLocal = formatLocalTimestamp(data.lastSeenAtUtcMs);
+    const sampledLocal = formatLocalTimestamp(data.positionObservedAtUtcMs);
+    const offlineLocal = formatLocalTimestamp(data.offlineDetectedAtUtcMs);
     const name = escapeHtml(String(data.playerName || data.playerUUID || playerId));
-    const label = escapeHtml(lastSeenUtc);
+    const label = escapeHtml(lastSeenLocal);
     const tooltip = [
       `<strong>${name}</strong>`,
-      `最后在线: ${escapeHtml(lastSeenUtc)}`,
-      `坐标采样: ${escapeHtml(sampledUtc)}`,
-      `检测下线: ${escapeHtml(offlineUtc)}`,
+      `最后在线: ${escapeHtml(lastSeenLocal)}`,
+      `坐标采样: ${escapeHtml(sampledLocal)}`,
+      `检测下线: ${escapeHtml(offlineLocal)}`,
       `坐标: ${Math.round(data.x)}, ${Math.round(data.y)}, ${Math.round(data.z)}`,
     ].join('<br>');
     const html = `<div class="nodemc-player-anchor" style="opacity:.78">`

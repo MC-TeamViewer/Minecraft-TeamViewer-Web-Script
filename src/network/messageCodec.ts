@@ -5,7 +5,18 @@ import {
   type WireEnvelope,
 } from './proto/teamviewer/v1/teamviewer_pb';
 
-function toScopePatch(scope: { upsert: Array<{ id: string; data?: Record<string, unknown> }>; delete: string[] } | undefined) {
+type ScopePatchUpsert = {
+  id: string;
+  data?: unknown;
+  clearFields?: readonly string[];
+};
+
+type ScopePatch = {
+  upsert?: readonly ScopePatchUpsert[];
+  delete?: readonly string[];
+};
+
+function toScopePatch(scope: ScopePatch | undefined) {
   if (!scope) {
     return undefined;
   }
@@ -17,7 +28,7 @@ function toScopePatch(scope: { upsert: Array<{ id: string; data?: Record<string,
     const data: Record<string, unknown> = item.data && typeof item.data === 'object'
       ? { ...item.data }
       : {};
-    for (const fieldName of Array.isArray((item as any).clearFields) ? (item as any).clearFields : []) {
+    for (const fieldName of Array.isArray(item.clearFields) ? item.clearFields : []) {
       if (typeof fieldName === 'string' && fieldName) {
         data[fieldName] = null;
       }

@@ -15,7 +15,7 @@
 当前主要用途：
 
 - 显示远程玩家投影
-- 可选显示玩家最后出现的位置和 UTC 时间（默认关闭）
+- 可选显示玩家最后出现的位置和本地时间（默认关闭；网络数据仍使用 UTC 毫秒）
 - 显示共享路标、战术标记和战局区块
 - 提供浏览器侧的配置面板、配置导入导出和连接控制
 
@@ -54,7 +54,7 @@
 
 仓库内可直接导入的脚本产物：
 
-- `build-artifacts/team-view-relay-web-script-v0.4.13-proto0.6.5.user.js`
+- `build-artifacts/team-view-relay-web-script-v0.4.14-proto0.6.5.user.js`
 
 也可以自行构建后，导入 `dist/*.user.js`。
 
@@ -150,8 +150,8 @@ mkdir -p /tmp/buf/bin && GOBIN=/tmp/buf/bin go install github.com/bufbuild/buf/c
 
 当前版本基线：
 
-- userscript：`0.4.9`
-- 协议版本：`0.6.1`
+- userscript：`0.4.14`
+- 协议版本：`0.6.5`
 - 最低兼容协议版本：`0.6.1`
 
 共享 ProtoBuf 协议源位于：
@@ -174,7 +174,7 @@ pnpm proto:generate
 
 ```bash
 git -C third_party/TeamViewRelay-Protocol fetch --tags
-git -C third_party/TeamViewRelay-Protocol checkout proto/v0.6.1
+git -C third_party/TeamViewRelay-Protocol checkout dfad7c22c106fcc0e689044ee93d5a6ce3821302
 git add third_party/TeamViewRelay-Protocol
 pnpm proto:generate
 pnpm build

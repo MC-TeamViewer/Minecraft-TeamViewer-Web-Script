@@ -210,6 +210,7 @@ type OverlayUiState = {
 };
 
 type OverlayUiActions = {
+  onClosePanel: () => void;
   onAutoApply: () => void;
   onSave: () => void;
   onSaveAdvanced: () => void;
@@ -413,6 +414,16 @@ function formatDimensionBucket(item: {
       <div class="n-status-group">
         <div class="n-inline-pill">本地版本 {{ state.overview.clientProtocolVersion || '-' }}</div>
         <div class="n-status-pill" :class="serverProtocolToneClass">服务器版本 {{ state.overview.serverProtocolVersion || '-' }}</div>
+        <button
+          type="button"
+          class="n-panel-close"
+          title="关闭设置面板"
+          aria-label="关闭设置面板"
+          @pointerdown.stop
+          @click.stop="actions.onClosePanel"
+        >
+          ×
+        </button>
       </div>
     </div>
     <div v-if="state.statusText" class="n-hero-text">{{ state.statusText }}</div>
@@ -656,7 +667,7 @@ function formatDimensionBucket(item: {
       <label class="n-check"><input v-model="state.form.SHOW_CAPTURE_INFO" @change="triggerAutoApply" id="nodemc-overlay-show-capture-info" type="checkbox" />显示插旗信息</label>
       <label class="n-check"><input v-model="state.form.SHOW_PLAYER_ICON" @change="triggerAutoApply" id="nodemc-overlay-show-icon" type="checkbox" />显示玩家图标（图标中心对准玩家坐标）</label>
       <label class="n-check"><input v-model="state.form.SHOW_PLAYER_TEXT" @change="triggerAutoApply" id="nodemc-overlay-show-text" type="checkbox" />显示玩家文字信息（仅文字时左端对准玩家坐标）</label>
-      <label class="n-check"><input v-model="state.form.SHOW_LAST_SEEN_PLAYERS" @change="triggerAutoApply" id="nodemc-overlay-show-last-seen" type="checkbox" />显示玩家最后出现位置和 UTC 时间</label>
+      <label class="n-check"><input v-model="state.form.SHOW_LAST_SEEN_PLAYERS" @change="triggerAutoApply" id="nodemc-overlay-show-last-seen" type="checkbox" />显示玩家最后出现位置和本地时间</label>
       <label class="n-check"><input v-model="state.form.SHOW_WAYPOINT_ICON" @change="triggerAutoApply" id="nodemc-overlay-show-waypoint-icon" type="checkbox" />显示报点图标（图标中心对准报点坐标）</label>
       <label class="n-check"><input v-model="state.form.SHOW_WAYPOINT_TEXT" @change="triggerAutoApply" id="nodemc-overlay-show-waypoint-text" type="checkbox" />显示报点文字（文字左端对准报点坐标，带浅色半透明背景）</label>
       <label class="n-check"><input v-model="state.form.SHOW_HORSE_ENTITIES" @change="triggerAutoApply" id="nodemc-overlay-show-horse-entities" type="checkbox" />是否显示马实体</label>

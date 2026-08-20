@@ -15,6 +15,8 @@ export const UI_STYLE_TEXT = `
     color-scheme: light;
   }
   #nodemc-overlay-fab {
+    appearance: none;
+    -webkit-appearance: none;
     position: fixed;
     right: 18px;
     bottom: 96px;
@@ -22,6 +24,7 @@ export const UI_STYLE_TEXT = `
     height: 34px;
     border-radius: 999px;
     border: 1px solid rgba(191, 219, 254, 0.6);
+    padding: 0;
     background: radial-gradient(circle at 28% 22%, #93c5fd, #3b82f6 65%, #1d4ed8);
     color: #000;
     font-size: 15px;
@@ -29,7 +32,7 @@ export const UI_STYLE_TEXT = `
     line-height: 34px;
     text-align: center;
     cursor: pointer;
-    z-index: 2147483000;
+    z-index: 2147483002;
     box-shadow: 0 12px 30px rgba(29, 78, 216, 0.45), 0 8px 18px rgba(0,0,0,.35);
     user-select: none;
     touch-action: none;
@@ -102,6 +105,29 @@ export const UI_STYLE_TEXT = `
     gap: 6px;
     flex-wrap: wrap;
     justify-content: flex-end;
+    align-items: center;
+  }
+  #nodemc-overlay-panel .n-panel-close {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid rgba(148, 163, 184, 0.48);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.72);
+    color: #334155;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 22px;
+    cursor: pointer;
+    box-shadow: none;
+    touch-action: manipulation;
+  }
+  #nodemc-overlay-panel .n-panel-close:hover {
+    border-color: rgba(220, 38, 38, 0.52);
+    background: rgba(254, 226, 226, 0.9);
+    color: var(--nmc-danger);
   }
   #nodemc-overlay-panel .n-primary-tabs {
     display: grid;
