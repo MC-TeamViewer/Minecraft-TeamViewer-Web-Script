@@ -366,9 +366,15 @@ export function applyScopePatchMap(
       }
     }
     if (value && typeof value === 'object' && !Array.isArray(value)) {
-      next[objectId] = existed
-        ? { ...prev, ...value as Record<string, unknown> }
-        : { ...value as Record<string, unknown> };
+      const merged: Record<string, unknown> = existed ? { ...prev } : {};
+      for (const [fieldName, fieldValue] of Object.entries(value as Record<string, unknown>)) {
+        if (fieldValue === null) {
+          delete merged[fieldName];
+        } else {
+          merged[fieldName] = fieldValue;
+        }
+      }
+      next[objectId] = merged;
     } else {
       next[objectId] = value;
     }

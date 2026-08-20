@@ -54,7 +54,7 @@
 
 仓库内可直接导入的脚本产物：
 
-- `build-artifacts/team-view-relay-web-script-v0.4.12-proto0.6.4.user.js`
+- `build-artifacts/team-view-relay-web-script-v0.4.13-proto0.6.5.user.js`
 
 也可以自行构建后，导入 `dist/*.user.js`。
 

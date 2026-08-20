@@ -14,7 +14,15 @@ function toScopePatch(scope: { upsert: Array<{ id: string; data?: Record<string,
     if (!item || typeof item.id !== 'string' || !item.id) {
       continue;
     }
-    upsert[item.id] = item.data && typeof item.data === 'object' ? item.data : {};
+    const data: Record<string, unknown> = item.data && typeof item.data === 'object'
+      ? { ...item.data }
+      : {};
+    for (const fieldName of Array.isArray((item as any).clearFields) ? (item as any).clearFields : []) {
+      if (typeof fieldName === 'string' && fieldName) {
+        data[fieldName] = null;
+      }
+    }
+    upsert[item.id] = data;
   }
   const deleteIds = Array.isArray(scope.delete) ? scope.delete.filter((item) => typeof item === 'string' && item) : [];
   if (!Object.keys(upsert).length && !deleteIds.length) {
@@ -76,6 +84,11 @@ function decodeBattleChunkPatch(scope: any) {
     const local = toBattleChunkLocalData(entry?.ref, entry?.data);
     if (!local) {
       continue;
+    }
+    for (const fieldName of Array.isArray(entry?.clearFields) ? entry.clearFields : []) {
+      if (typeof fieldName === 'string' && fieldName) {
+        local.data[fieldName] = null;
+      }
     }
     upsert[local.id] = local.data;
   }
