@@ -54,7 +54,7 @@
 
 仓库内可直接导入的脚本产物：
 
-- `build-artifacts/team-view-relay-web-script-v0.4.14-proto0.6.5.user.js`
+- `build-artifacts/team-view-relay-web-script-v0.4.15-proto0.7.0.user.js`
 
 也可以自行构建后，导入 `dist/*.user.js`。
 
@@ -150,8 +150,8 @@ mkdir -p /tmp/buf/bin && GOBIN=/tmp/buf/bin go install github.com/bufbuild/buf/c
 
 当前版本基线：
 
-- userscript：`0.4.14`
-- 协议版本：`0.6.5`
+- userscript：`0.4.15`
+- 协议版本：`0.7.0`
 - 最低兼容协议版本：`0.6.1`
 
 共享 ProtoBuf 协议源位于：

@@ -13,6 +13,11 @@ import {
   CommandSameServerFilterSetSchema,
   CommandTacticalWaypointSetSchema,
   ResyncRequestSchema,
+  TabHistoryLookupRequestSchema,
+  TabHistoryLookupSelectorSchema,
+  TabHistorySubscribeRequestSchema,
+  TabHistorySyncMode,
+  TabHistorySyncRequestSchema,
   WaypointsDeleteSchema,
   WebMapCommandSchema,
   WebMapHandshakeRequestSchema,
@@ -209,6 +214,14 @@ export type BattleChunkNode = {
 
 export type LastSeenPlayerNode = LastSeenPlayerData;
 
+export type TabHistoryEntryData = {
+  player?: Record<string, any>;
+  labelFirstObservedAtUtcMs: bigint;
+  lastObservedAtUtcMs: bigint;
+  revision: bigint;
+  etagSha256: Uint8Array;
+};
+
 export type WebMapSnapshot = {
   players: Record<string, PlayerNode>;
   entities: Record<string, EntityNode>;
@@ -217,6 +230,7 @@ export type WebMapSnapshot = {
   lastSeenPlayers: Record<string, LastSeenPlayerNode>;
   playerMarks: Record<string, any>;
   tabState: { enabled: boolean; roomCode?: string; reports: Record<string, any>; groups: any[] };
+  tabHistory: Record<string, TabHistoryEntryData>;
   connections: string[];
   connections_count: number;
   server_time: number | null;
@@ -240,6 +254,7 @@ export type HandshakeAckInboundPacket = {
   localProgramVersion?: string;
   error?: string;
   rejectReason?: string;
+  tabHistory?: Record<string, unknown>;
   [key: string]: unknown;
 };
 
@@ -295,13 +310,19 @@ export type BattleChunkMetaSnapshotInboundPacket = {
   [key: string]: unknown;
 };
 
+export type TabHistoryInboundPacket = {
+  type: 'tab_history_digest' | 'tab_history_sync_chunk' | 'tab_history_lookup_chunk';
+  [key: string]: any;
+};
+
 export type WebMapInboundPacket =
   | WebMapAckInboundPacket
   | HandshakeAckInboundPacket
   | PongInboundPacket
   | SnapshotFullInboundPacket
   | PatchInboundPacket
-  | BattleChunkMetaSnapshotInboundPacket;
+  | BattleChunkMetaSnapshotInboundPacket
+  | TabHistoryInboundPacket;
 
 export function createEmptyWebMapSnapshotModel(): WebMapSnapshot {
   return {
@@ -312,6 +333,7 @@ export function createEmptyWebMapSnapshotModel(): WebMapSnapshot {
     lastSeenPlayers: {},
     playerMarks: {},
     tabState: { enabled: false, roomCode: '', reports: {}, groups: [] },
+    tabHistory: {},
     connections: [],
     connections_count: 0,
     server_time: null,
@@ -500,6 +522,59 @@ export function buildBattleChunkMetaRequest(chunkIds: string[]): WebMapOutboundP
   });
 }
 
+export function buildTabHistorySubscribe(
+  enabled: boolean,
+  known?: { revision: bigint; digestSha256: Uint8Array },
+): WebMapOutboundPacket {
+  return createWebMapEnvelope({
+    case: 'tabHistorySubscribeRequest',
+    value: create(TabHistorySubscribeRequestSchema, {
+      enabled,
+      knownRevision: known?.revision,
+      knownDigestSha256: known?.digestSha256,
+    }),
+  });
+}
+
+export function buildTabHistorySyncRequest(payload: {
+  requestId: string;
+  mode: 'full' | 'delta';
+  baseRevision?: bigint;
+  baseDigestSha256?: Uint8Array;
+  maxChunkEntries?: number;
+}): WebMapOutboundPacket {
+  return createWebMapEnvelope({
+    case: 'tabHistorySyncRequest',
+    value: create(TabHistorySyncRequestSchema, {
+      requestId: payload.requestId,
+      preferredMode: payload.mode === 'delta' ? TabHistorySyncMode.DELTA : TabHistorySyncMode.FULL,
+      baseRevision: payload.baseRevision,
+      baseDigestSha256: payload.baseDigestSha256,
+      maxChunkEntries: payload.maxChunkEntries,
+      allowFullFallback: true,
+    }),
+  });
+}
+
+export function buildTabHistoryLookupRequest(
+  requestId: string,
+  selectors: Array<{ uuid?: string; name?: string }>,
+  maxChunkEntries = 256,
+): WebMapOutboundPacket {
+  return createWebMapEnvelope({
+    case: 'tabHistoryLookupRequest',
+    value: create(TabHistoryLookupRequestSchema, {
+      requestId,
+      selectors: selectors.map((selector) => create(TabHistoryLookupSelectorSchema, {
+        selector: selector.uuid
+          ? { case: 'uuid', value: String(selector.uuid).trim() }
+          : { case: 'name', value: String(selector.name || '').trim() },
+      })),
+      maxChunkEntries,
+    }),
+  });
+}
+
 export function parseWebMapInboundPacket(payload: unknown): WebMapInboundPacket | null {
   if (!payload || typeof payload !== 'object') {
     return null;
@@ -518,6 +593,9 @@ export function parseWebMapInboundPacket(payload: unknown): WebMapInboundPacket 
     case 'snapshot_full':
     case 'patch':
     case 'battle_chunk_meta_snapshot':
+    case 'tab_history_digest':
+    case 'tab_history_sync_chunk':
+    case 'tab_history_lookup_chunk':
       return message as WebMapInboundPacket;
     default:
       return null;

@@ -106,6 +106,7 @@ import { createSettingsUi } from './ui/settingsUi';
   };
 
   const tabPlayerIndexById = new Map<string, TabPlayerInfo>();
+  const tabOnlinePlayerIds = new Set<string>();
   const playerSelectorRowById = new Map<string, PlayerSelectorRow>();
   const mapPlayerRowById = new Map<string, MapPlayerRow>();
   let cachedPlayerSelectorRows: PlayerSelectorRow[] | null = null;
@@ -228,16 +229,24 @@ import { createSettingsUi } from './ui/settingsUi';
     const playerId = String(node.uuid || node.id || '').trim();
     if (!playerId) return null;
 
-    const prefixedName = String(node.prefixedName || '').trim();
+    const prefixedName = String(node.scoreboardPrefix || node.prefixedName || '').trim();
+    const suffixName = String(node.scoreboardSuffix || '').trim();
     const displayNameRaw = String(node.displayName || '').trim();
     const name = String(node.name || '').trim();
     const parsedDisplay = parseMcDisplayName(displayNameRaw || prefixedName);
-    const teamText = parsedDisplay.teamText || (prefixedName ? `[${prefixedName}]` : '');
+    const teamText = parsedDisplay.teamText || [prefixedName, suffixName].filter(Boolean).join('');
+    const formattedColor = Number(
+      node.formattedScoreboardPrefix?.spans?.[0]?.colorArgb
+      ?? node.formattedDisplayName?.spans?.[0]?.colorArgb,
+    );
+    const spanColor = Number.isFinite(formattedColor)
+      ? `#${(formattedColor & 0xffffff).toString(16).padStart(6, '0')}`
+      : null;
 
     return {
       name,
       teamText,
-      teamColor: parsedDisplay.color,
+      teamColor: parsedDisplay.color || spanColor,
       autoName: name || parsedDisplay.plain || prefixedName || null,
       displayNameRaw,
       prefixedName,
@@ -247,18 +256,29 @@ import { createSettingsUi } from './ui/settingsUi';
 
   function mergeTabPlayerInfo(previous: TabPlayerInfo, next: TabPlayerInfo): TabPlayerInfo {
     return {
-      name: previous.name || next.name,
-      teamText: previous.teamText || next.teamText,
-      teamColor: previous.teamColor || next.teamColor,
-      autoName: previous.autoName || next.autoName,
-      displayNameRaw: previous.displayNameRaw || next.displayNameRaw,
-      prefixedName: previous.prefixedName || next.prefixedName,
+      name: next.name || previous.name,
+      teamText: next.teamText || previous.teamText,
+      teamColor: next.teamColor || previous.teamColor,
+      autoName: next.autoName || previous.autoName,
+      displayNameRaw: next.displayNameRaw || previous.displayNameRaw,
+      prefixedName: next.prefixedName || previous.prefixedName,
       matchedBy: 'uuid',
     };
   }
 
   function rebuildTabPlayerIndex() {
     tabPlayerIndexById.clear();
+    tabOnlinePlayerIds.clear();
+    const history = latestSnapshot && typeof latestSnapshot === 'object' ? latestSnapshot.tabHistory : null;
+    if (history && typeof history === 'object') {
+      for (const entry of Object.values(history)) {
+        const node = entry && typeof entry === 'object' ? (entry as any).player : null;
+        const info = createTabPlayerInfoFromNode(node);
+        if (!info) continue;
+        const playerId = String(node.uuid || '').trim();
+        tabPlayerIndexById.set(playerId, info);
+      }
+    }
     const tabState = latestSnapshot && typeof latestSnapshot === 'object' ? latestSnapshot.tabState : null;
     const reports = tabState && typeof tabState.reports === 'object' ? tabState.reports : null;
     if (!reports) return;
@@ -272,6 +292,7 @@ import { createSettingsUi } from './ui/settingsUi';
         const playerId = String(node.uuid || node.id || '').trim();
         const previous = tabPlayerIndexById.get(playerId);
         tabPlayerIndexById.set(playerId, previous ? mergeTabPlayerInfo(previous, nextInfo) : nextInfo);
+        tabOnlinePlayerIds.add(playerId);
       }
     }
   }
@@ -286,7 +307,7 @@ import { createSettingsUi } from './ui/settingsUi';
   }
 
   function getTabOnlinePlayerCount() {
-    return tabPlayerIndexById.size;
+    return tabOnlinePlayerIds.size;
   }
 
   function getSnapshotScopeCounts(snapshot: Record<string, any> | null) {

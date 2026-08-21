@@ -240,6 +240,7 @@ export class ProtobufNetworkMessageCodec implements NetworkMessageCodec {
           playerTimeoutSec: envelope.payload.value.playerTimeoutSec,
           entityTimeoutSec: envelope.payload.value.entityTimeoutSec,
           battleChunkTimeoutSec: envelope.payload.value.battleChunkTimeoutSec,
+          tabHistory: envelope.payload.value.tabHistory,
         } as WebMapInboundPacket;
       case 'pong':
         return {
@@ -252,6 +253,23 @@ export class ProtobufNetworkMessageCodec implements NetworkMessageCodec {
         return decodePatch(envelope.payload.value);
       case 'battleChunkMetaSnapshot':
         return decodeBattleChunkMetaSnapshot(envelope.payload.value);
+      case 'tabHistoryDigest':
+        return {
+          type: 'tab_history_digest',
+          head: envelope.payload.value.head,
+        } as WebMapInboundPacket;
+      case 'tabHistorySyncChunk':
+        return {
+          type: 'tab_history_sync_chunk',
+          ...envelope.payload.value,
+          finalChunk: envelope.payload.value.final,
+        } as WebMapInboundPacket;
+      case 'tabHistoryLookupChunk':
+        return {
+          type: 'tab_history_lookup_chunk',
+          ...envelope.payload.value,
+          finalChunk: envelope.payload.value.final,
+        } as WebMapInboundPacket;
       default:
         return null;
     }

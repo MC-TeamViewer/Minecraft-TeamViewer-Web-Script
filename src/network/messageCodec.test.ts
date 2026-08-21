@@ -2,7 +2,7 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { describe, expect, it } from 'vitest';
 import { applyScopePatchMap, shouldResyncForScopeMissingBaseline } from '../utils/overlayUtils';
 import { ProtobufNetworkMessageCodec } from './messageCodec';
-import { buildWebMapHandshake } from './networkSchemas';
+import { buildTabHistoryLookupRequest, buildWebMapHandshake } from './networkSchemas';
 import {
   BattleChunkCoordSchema,
   BattleChunkPatchScopeSchema,
@@ -13,6 +13,11 @@ import {
   PlayerDeltaSchema,
   PlayerPatchScopeSchema,
   PlayerUpsertSchema,
+  TabHistoryEntrySchema,
+  TabHistoryHeadSchema,
+  TabHistorySyncChunkSchema,
+  TabHistorySyncMode,
+  TabPlayerEntrySchema,
   WireChannel,
   WireEnvelopeSchema,
 } from './proto/teamviewer/v1/teamviewer_pb';
@@ -30,15 +35,53 @@ function encodePatch(patch: Parameters<typeof create<typeof PatchSchema>>[1]) {
   return toBinary(WireEnvelopeSchema, envelope);
 }
 
-describe('0.6.5 clear_fields protocol', () => {
-  it('sends protocol 0.6.5 in the real binary web-map handshake', () => {
+describe('0.7.0 protobuf protocol', () => {
+  it('sends protocol 0.7.0 in the real binary web-map handshake', () => {
     const binary = codec.encode(buildWebMapHandshake('test-room'));
     const envelope = fromBinary(WireEnvelopeSchema, new Uint8Array(binary));
 
     expect(envelope.payload.case).toBe('webMapHandshakeRequest');
     if (envelope.payload.case !== 'webMapHandshakeRequest') return;
-    expect(envelope.payload.value.networkProtocolVersion).toBe('0.6.5');
+    expect(envelope.payload.value.networkProtocolVersion).toBe('0.7.0');
     expect(envelope.payload.value.roomCode).toBe('test-room');
+  });
+
+  it('encodes on-demand selectors and decodes rich Tab history chunks', () => {
+    const lookup = fromBinary(WireEnvelopeSchema, new Uint8Array(codec.encode(buildTabHistoryLookupRequest(
+      'lookup-1',
+      [{ uuid: '12345678-1234-5678-9234-567812345678' }, { name: 'Player' }],
+    ))));
+    expect(lookup.payload.case).toBe('tabHistoryLookupRequest');
+    if (lookup.payload.case !== 'tabHistoryLookupRequest') return;
+    expect(lookup.payload.value.selectors.map((selector) => selector.selector.case)).toEqual(['uuid', 'name']);
+
+    const chunk = create(WireEnvelopeSchema, {
+      channel: WireChannel.WEB_MAP,
+      payload: {
+        case: 'tabHistorySyncChunk',
+        value: create(TabHistorySyncChunkSchema, {
+          requestId: 'sync-1',
+          mode: TabHistorySyncMode.FULL,
+          head: create(TabHistoryHeadSchema, { revision: 1n, digestSha256: new Uint8Array(32), recordCount: 1 }),
+          upsert: [create(TabHistoryEntrySchema, {
+            player: create(TabPlayerEntrySchema, {
+              uuid: '12345678-1234-5678-9234-567812345678',
+              name: 'Player',
+              scoreboardTeamId: 'town',
+              scoreboardSuffix: '!',
+            }),
+            revision: 1n,
+            etagSha256: new Uint8Array(32),
+          })],
+          final: true,
+          chunkCount: 1,
+        }),
+      },
+    });
+    const decoded = codec.decode(toBinary(WireEnvelopeSchema, chunk)) as any;
+    expect(decoded.type).toBe('tab_history_sync_chunk');
+    expect(decoded.upsert[0].player.scoreboardTeamId).toBe('town');
+    expect(decoded.upsert[0].player.scoreboardSuffix).toBe('!');
   });
 
   it('decodes player clear_fields to null and deletes only those cached fields', () => {

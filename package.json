@@ -1,8 +1,9 @@
 {
   "name": "team-view-relay-web-script",
-  "version": "0.4.14",
+  "version": "0.4.15",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@11.20.0",
   "scripts": {
     "proto:generate": "bash ./scripts/generate_proto_ts.sh",
     "predev": "pnpm proto:generate",
@@ -20,14 +21,6 @@
     "vite-plugin-monkey": "^7.1.9",
     "vitest": "^3.2.4",
     "vue": "^3.5.18"
-  },
-  "pnpm": {
-    "overrides": {
-      "minimatch": ">3.1.4"
-    },
-    "ignoredBuiltDependencies": [
-      "esbuild"
-    ]
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.11.0"

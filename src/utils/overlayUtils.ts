@@ -116,6 +116,10 @@ export function sanitizeConfig(candidate: Record<string, unknown> | null | undef
     next.ADMIN_WS_URL = normalizeWsUrl(wsUrlCandidate);
   }
   next.ROOM_CODE = normalizeRoomCode((candidate.ROOM_CODE ?? candidate.ROOM_ID ?? candidate.roomCode) as string);
+  const tabHistoryMode = String(candidate.TAB_HISTORY_SYNC_MODE ?? DEFAULT_CONFIG.TAB_HISTORY_SYNC_MODE).trim();
+  next.TAB_HISTORY_SYNC_MODE = (['off', 'on_demand', 'full'] as const).includes(tabHistoryMode as any)
+    ? tabHistoryMode
+    : DEFAULT_CONFIG.TAB_HISTORY_SYNC_MODE;
 
   const reconnect = Number(candidate.RECONNECT_INTERVAL_MS ?? candidate.POLL_INTERVAL_MS);
   if (Number.isFinite(reconnect)) {

@@ -2,11 +2,12 @@ version: '3'
 
 vars:
   APP_NAME:
-    sh: python3 -c "import json;print(json.load(open('./package.json', encoding='utf-8'))['name'])"
+    sh: node -p "require('./package.json').name"
   MONKEY_VERSION:
-    sh: python3 -c "import json;print(json.load(open('./package.json', encoding='utf-8'))['version'])"
+    sh: node -p "require('./package.json').version"
   ADMIN_PROTO_VERSION:
-    sh: python3 -c "import pathlib,re; text=pathlib.Path('./src/meta.ts').read_text(encoding='utf-8'); m=re.search(r\"adminNetworkProtocolVersion:\\s*'([^']+)'\", text); print(m.group(1) if m else 'unknown')"
+    sh: >-
+      node -e "const text = require('node:fs').readFileSync('./src/meta.ts', 'utf8'); const match = text.match(/adminNetworkProtocolVersion:\s*'([^']+)'/); process.stdout.write(match?.[1] ?? 'unknown')"
 
 tasks:
 
