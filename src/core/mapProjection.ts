@@ -8,6 +8,85 @@ import {
 } from '../utils/overlayUtils';
 import type { SnapshotChangeSet } from '../network/wsClient';
 
+function escapeHtml(raw: unknown) {
+  return String(raw || '').replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[ch] as string));
+}
+
+function formatLocalTimestamp(value: unknown) {
+  const millis = typeof value === 'bigint' ? Number(value) : Number(value);
+  if (!Number.isFinite(millis) || millis < 0) return '未知时间';
+  try {
+    return new Date(millis).toLocaleString();
+  } catch (_) {
+    return '未知时间';
+  }
+}
+
+export function buildLastSeenMarkerContent(options: {
+  playerId: string;
+  data: Record<string, any>;
+  tabInfo: Record<string, any> | null;
+  relation: Record<string, any> | null;
+  config: Record<string, any>;
+  getConfiguredTeamColor: (team: string) => string;
+}) {
+  const { playerId, data, tabInfo, relation, config, getConfiguredTeamColor } = options;
+  const lastSeenLocal = formatLocalTimestamp(data.lastSeenAtUtcMs);
+  const sampledLocal = formatLocalTimestamp(data.positionObservedAtUtcMs);
+  const offlineLocal = formatLocalTimestamp(data.offlineDetectedAtUtcMs);
+  const playerName = String(tabInfo?.name || tabInfo?.autoName || data.playerName || data.playerUUID || playerId).trim() || playerId;
+  const name = escapeHtml(playerName);
+  const label = escapeHtml(lastSeenLocal);
+  const townText = String(tabInfo?.teamText || '').trim();
+  const hasHistoricalTab = Boolean(tabInfo);
+  const tooltip = [
+    `<strong>${name}</strong>`,
+    `最后在线: ${escapeHtml(lastSeenLocal)}`,
+    `坐标采样: ${escapeHtml(sampledLocal)}`,
+    `检测下线: ${escapeHtml(offlineLocal)}`,
+    ...(hasHistoricalTab
+      ? [`历史 Tab 城镇: ${escapeHtml(townText || '未解析')}`]
+      : []),
+    `坐标: ${Math.round(data.x)}, ${Math.round(data.y)}, ${Math.round(data.z)}`,
+  ].join('<br>');
+
+  if (!hasHistoricalTab) {
+    return {
+      tooltip,
+      html: `<div class="nodemc-player-anchor" style="opacity:.62">`
+        + `<span class="n-icon" style="background:#6b7280;color:#fff;border:1px solid #f59e0b;width:10px;height:10px;line-height:10px"></span>`
+        + `<span class="n-label" style="left:14px;border-color:#f59e0b;background:rgba(31,41,55,.82);color:#fef3c7;font-size:11px">[最后出现] ${name} ${label}</span>`
+        + `</div>`,
+    };
+  }
+
+  const team = normalizeTeam(relation?.team);
+  const color = normalizeColor(relation?.color, getConfiguredTeamColor(team));
+  const teamText = team === 'friendly' ? '友军' : team === 'enemy' ? '敌军' : '中立';
+  const teamHtml = config.SHOW_LABEL_TEAM_INFO
+    ? ` <span class="n-team">[${escapeHtml(teamText)}]</span>`
+    : '';
+  const townHtml = config.SHOW_LABEL_TOWN_INFO && townText
+    ? ` <span class="n-town">${escapeHtml(townText)}</span>`
+    : '';
+  const noteText = String(relation?.label || '').trim();
+  const noteHtml = noteText ? ` <span class="n-note">· ${escapeHtml(noteText)}</span>` : '';
+
+  return {
+    tooltip,
+    html: `<div class="nodemc-player-anchor" style="opacity:.62">`
+      + `<span class="n-icon" style="background:${color};color:#fff;border:1px dashed ${color};width:10px;height:10px;line-height:10px;box-shadow:0 0 0 2px ${color}55"></span>`
+      + `<span class="n-label" style="left:14px;border:1px dashed ${color};background:${color}26;color:#fff;font-size:11px">[最后出现]${teamHtml}${townHtml}${noteHtml} ${name} ${label}</span>`
+      + `</div>`,
+  };
+}
+
 type MapProjectionDeps = {
   page: Window;
   config: Record<string, any>;
@@ -232,16 +311,6 @@ export function createMapProjection(deps: MapProjectionDeps) {
 `;
 
   const guardedMouseEvents: Array<keyof HTMLElementEventMap> = ['click', 'dblclick', 'auxclick', 'contextmenu'];
-
-  function escapeHtml(raw: unknown) {
-    return String(raw || '').replace(/[&<>"']/g, (ch) => ({
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;',
-      "'": '&#39;',
-    }[ch] as string));
-  }
 
   function latLngToWorld(map: any, latLng: any) {
     const scale = Number.isFinite(map?.options?.scale) ? map.options.scale : 1;
@@ -1808,16 +1877,6 @@ export function createMapProjection(deps: MapProjectionDeps) {
     markerRenderMemoById.set(playerId, visualMemo);
   }
 
-  function formatLocalTimestamp(value: unknown) {
-    const millis = typeof value === 'bigint' ? Number(value) : Number(value);
-    if (!Number.isFinite(millis) || millis < 0) return '未知时间';
-    try {
-      return new Date(millis).toLocaleString();
-    } catch (_) {
-      return '未知时间';
-    }
-  }
-
   function normalizedIdentity(value: unknown) {
     return String(value || '').trim().toLowerCase().replace(/-/g, '');
   }
@@ -1840,22 +1899,14 @@ export function createMapProjection(deps: MapProjectionDeps) {
 
   function upsertLastSeenMarker(map: any, playerId: string, data: any) {
     const latLng = worldToLatLng(map, data.x, data.z);
-    const lastSeenLocal = formatLocalTimestamp(data.lastSeenAtUtcMs);
-    const sampledLocal = formatLocalTimestamp(data.positionObservedAtUtcMs);
-    const offlineLocal = formatLocalTimestamp(data.offlineDetectedAtUtcMs);
-    const name = escapeHtml(String(data.playerName || data.playerUUID || playerId));
-    const label = escapeHtml(lastSeenLocal);
-    const tooltip = [
-      `<strong>${name}</strong>`,
-      `最后在线: ${escapeHtml(lastSeenLocal)}`,
-      `坐标采样: ${escapeHtml(sampledLocal)}`,
-      `检测下线: ${escapeHtml(offlineLocal)}`,
-      `坐标: ${Math.round(data.x)}, ${Math.round(data.y)}, ${Math.round(data.z)}`,
-    ].join('<br>');
-    const html = `<div class="nodemc-player-anchor" style="opacity:.78">`
-      + `<span class="n-icon" style="background:#6b7280;color:#fff;border:1px solid #f59e0b;width:10px;height:10px;line-height:10px"></span>`
-      + `<span class="n-label" style="left:14px;border-color:#f59e0b;background:rgba(31,41,55,.82);color:#fef3c7;font-size:11px">[最后出现] ${name} ${label}</span>`
-      + `</div>`;
+    const { html, tooltip } = buildLastSeenMarkerContent({
+      playerId,
+      data,
+      tabInfo: data.tabInfo || null,
+      relation: data.relation || null,
+      config: CONFIG,
+      getConfiguredTeamColor: deps.getConfiguredTeamColor,
+    });
     const geometryMemo = buildLatLngMemo(latLng);
     const visualMemo = buildMarkerVisualMemo(500, html + tooltip);
     const existing = lastSeenMarkersById.get(playerId);
@@ -1918,8 +1969,14 @@ export function createMapProjection(deps: MapProjectionDeps) {
       const y = readNumber(data.y);
       const z = readNumber(data.z);
       if (x === null || y === null || z === null) continue;
+      const tabPlayerId = String(data.playerUUID || playerId);
+      const tabInfo = deps.getTabPlayerInfo(tabPlayerId);
+      const playerName = String(tabInfo?.name || tabInfo?.autoName || data.playerName || data.playerUUID || playerId);
+      const relation = tabInfo
+        ? deps.resolvePlayerRelation(tabPlayerId, playerName, tabInfo)
+        : null;
       nextIds.add(String(playerId));
-      upsertLastSeenMarker(map, String(playerId), { ...data, x, y, z });
+      upsertLastSeenMarker(map, String(playerId), { ...data, x, y, z, tabInfo, relation });
     }
     for (const playerId of Array.from(lastSeenMarkersById.keys())) {
       if (!nextIds.has(playerId)) removeLastSeenMarker(playerId);
@@ -2750,7 +2807,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
       rebuildArmorStandPairMarkers(map, snapshot, wantedDim);
     }
 
-    if (changeSet.dirtyScopes.players || changeSet.dirtyScopes.lastSeenPlayers) {
+    if (changeSet.dirtyScopes.players || changeSet.dirtyScopes.lastSeenPlayers || changeSet.dirtyScopes.tabState) {
       rebuildLastSeenMarkers(map, snapshot, wantedDim);
     }
 

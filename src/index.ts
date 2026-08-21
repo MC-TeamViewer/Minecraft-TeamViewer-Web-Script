@@ -321,7 +321,23 @@ import { createSettingsUi } from './ui/settingsUi';
   function getSnapshotPlayerData(playerId: string) {
     const players = getSnapshotPlayers();
     if (!players) return null;
-    return getPlayerDataNode(players[String(playerId)]) || null;
+    const rawPlayerId = String(playerId || '').trim();
+    const direct = getPlayerDataNode(players[rawPlayerId]);
+    if (direct) return direct;
+
+    const normalizedPlayerId = normalizePlayerId(rawPlayerId);
+    if (!normalizedPlayerId) return null;
+    for (const [candidateId, node] of Object.entries(players)) {
+      if (normalizePlayerId(candidateId) === normalizedPlayerId) {
+        return getPlayerDataNode(node) || null;
+      }
+    }
+    return null;
+  }
+
+  function getTabPlayerIndexKey(playerId: unknown) {
+    const rawPlayerId = String(playerId || '').trim();
+    return normalizePlayerId(rawPlayerId) || rawPlayerId.toLowerCase();
   }
 
   function rebuildTabPlayerIndex() {
@@ -336,7 +352,8 @@ import { createSettingsUi } from './ui/settingsUi';
       for (const node of players) {
         const info = createTabPlayerInfoFromNode(node);
         if (!info) continue;
-        const playerId = String(node.uuid || node.id || '').trim();
+        const playerId = getTabPlayerIndexKey(node.uuid || node.id);
+        if (!playerId) continue;
         const candidates = liveCandidatesById.get(playerId) || [];
         candidates.push(createTabPlayerLabelCandidate(info, sourceId, (report as any).timestamp));
         liveCandidatesById.set(playerId, candidates);
@@ -355,13 +372,14 @@ import { createSettingsUi } from './ui/settingsUi';
       const node = entry && typeof entry === 'object' ? (entry as any).player : null;
       const info = createTabPlayerInfoFromNode(node);
       if (!info) continue;
-      const playerId = String(node.uuid || '').trim();
+      const playerId = getTabPlayerIndexKey(node.uuid);
+      if (!playerId) continue;
       if (!tabPlayerIndexById.has(playerId)) tabPlayerIndexById.set(playerId, info);
     }
   }
 
   function getTabPlayerInfo(playerId: string) {
-    return tabPlayerIndexById.get(String(playerId || '').trim()) || null;
+    return tabPlayerIndexById.get(getTabPlayerIndexKey(playerId)) || null;
   }
 
   function getTabPlayerName(playerId: string) {
@@ -726,7 +744,7 @@ import { createSettingsUi } from './ui/settingsUi';
     const snapshotPlayers = getSnapshotPlayers();
     if (snapshotPlayers) {
       for (const playerId of Object.keys(snapshotPlayers)) {
-        nextIds.add(String(playerId));
+        nextIds.add(getTabPlayerIndexKey(playerId));
       }
     }
     for (const playerId of nextIds) {

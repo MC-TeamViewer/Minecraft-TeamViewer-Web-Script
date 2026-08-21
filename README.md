@@ -15,7 +15,7 @@
 当前主要用途：
 
 - 显示远程玩家投影
-- 可选显示玩家最后出现的位置和本地时间（默认关闭；网络数据仍使用 UTC 毫秒）
+- 可选显示玩家最后出现的位置和本地时间（默认关闭；网络数据仍使用 UTC 毫秒）；历史 Tab 可用时会按最后记录的城镇与敌友关系着色，并以半透明离线样式呈现
 - 显示共享路标、战术标记和战局区块
 - 支持从 Mod 剪贴板导入个人城镇敌友档案，并在浏览器本地维护逐玩家标记
 - 提供浏览器侧的配置面板、配置导入导出和连接控制
@@ -55,7 +55,7 @@
 
 仓库内可直接导入的脚本产物：
 
-- `build-artifacts/team-view-relay-web-script-v0.4.16-proto0.7.0.user.js`
+- `build-artifacts/team-view-relay-web-script-v0.4.17-proto0.7.0.user.js`
 
 也可以自行构建后，导入 `dist/*.user.js`。
 
@@ -162,7 +162,7 @@ mkdir -p /tmp/buf/bin && GOBIN=/tmp/buf/bin go install github.com/bufbuild/buf/c
 
 当前版本基线：
 
-- userscript：`0.4.16`
+- userscript：`0.4.17`
 - 协议版本：`0.7.0`
 - 最低兼容协议版本：`0.6.1`
 
