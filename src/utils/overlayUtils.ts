@@ -5,14 +5,10 @@ import {
   TEAM_CONFIG_COLOR_FIELD,
   TEAM_DEFAULT_COLORS,
 } from '../constants';
-
-export function parseTagList(raw: unknown) {
-  return String(raw || '')
-    .split(/[，,;；\s]+/)
-    .map((item) => item.trim())
-    .filter(Boolean)
-    .slice(0, 12);
-}
+import {
+  sanitizeLocalPlayerMarks,
+  sanitizeRelationProfile,
+} from '../core/relationProfile';
 
 export function isLocalWebSocketHost(hostname: unknown) {
   const host = String(hostname || '').trim().toLowerCase();
@@ -60,11 +56,6 @@ export function normalizeTeam(teamValue: unknown) {
   if (text === 'friendly' || text === 'friend' || text === 'ally' || text === 'blue') return 'friendly';
   if (text === 'enemy' || text === 'hostile' || text === 'red') return 'enemy';
   return 'neutral';
-}
-
-export function normalizeMarkSource(sourceValue: unknown) {
-  const text = String(sourceValue || '').trim().toLowerCase();
-  return text === 'auto' ? 'auto' : 'manual';
 }
 
 export function normalizeColor(colorValue: unknown, fallbackColor: string) {
@@ -273,6 +264,8 @@ export function sanitizeConfig(candidate: Record<string, unknown> | null | undef
   if (typeof candidate.ENEMY_TAGS === 'string') {
     next.ENEMY_TAGS = candidate.ENEMY_TAGS.trim();
   }
+  next.RELATION_PROFILE = sanitizeRelationProfile(candidate.RELATION_PROFILE) as any;
+  next.LOCAL_PLAYER_MARKS = sanitizeLocalPlayerMarks(candidate.LOCAL_PLAYER_MARKS) as any;
   next.TEAM_COLOR_FRIENDLY = normalizeColor(candidate.TEAM_COLOR_FRIENDLY, DEFAULT_CONFIG.TEAM_COLOR_FRIENDLY);
   next.TEAM_COLOR_ENEMY = normalizeColor(candidate.TEAM_COLOR_ENEMY, DEFAULT_CONFIG.TEAM_COLOR_ENEMY);
   next.TEAM_COLOR_NEUTRAL = normalizeColor(candidate.TEAM_COLOR_NEUTRAL, DEFAULT_CONFIG.TEAM_COLOR_NEUTRAL);

@@ -35,6 +35,11 @@ type SettingsUiDeps = {
   onMarkApply: () => void;
   onMarkClear: () => void;
   onMarkClearAll: () => void;
+  onRelationImportRequest: () => void;
+  onRelationImportText: (text: string) => void;
+  onRelationImportConfirm: () => void;
+  onRelationImportCancel: () => void;
+  onRelationProfileClear: () => void;
   onServerFilterToggle: (enabled: boolean) => void;
   onTeamChanged: (team: string) => void;
   onPlayerSelectionChanged: () => void;
@@ -393,6 +398,30 @@ export function createSettingsUi(deps: SettingsUiDeps) {
       color: '#94a3b8',
       label: '',
     },
+    relation: {
+      profile: null as null | {
+        localTown: string;
+        friendlyTownCount: number;
+        enemyTownCount: number;
+        friendlyPlayerCount: number;
+        collectedAtUtcMs: number;
+      },
+      localMarkCount: 0,
+      friendlyTagCount: 0,
+      enemyTagCount: 0,
+      selectedResult: '',
+      importVisible: false,
+      importFallback: false,
+      importText: '',
+      importError: '',
+      preview: null as null | {
+        localTown: string;
+        friendlyTownCount: number;
+        enemyTownCount: number;
+        friendlyPlayerCount: number;
+        collectedAtUtcMs: number;
+      },
+    },
     form: createDefaultFormState(),
     debug: createDefaultDebugState(),
   });
@@ -532,6 +561,11 @@ export function createSettingsUi(deps: SettingsUiDeps) {
         onMarkApply: deps.onMarkApply,
         onMarkClear: deps.onMarkClear,
         onMarkClearAll: deps.onMarkClearAll,
+        onRelationImportRequest: deps.onRelationImportRequest,
+        onRelationImportText: deps.onRelationImportText,
+        onRelationImportConfirm: deps.onRelationImportConfirm,
+        onRelationImportCancel: deps.onRelationImportCancel,
+        onRelationProfileClear: deps.onRelationProfileClear,
         onServerFilterToggle: deps.onServerFilterToggle,
         onTeamChanged: deps.onTeamChanged,
         onPlayerSelectionChanged: deps.onPlayerSelectionChanged,
@@ -900,6 +934,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
 
   function readFormCandidate(config: Record<string, any>) {
     return {
+      ...config,
       ADMIN_WS_URL: state.form.ADMIN_WS_URL || config.ADMIN_WS_URL,
       ROOM_CODE: state.form.ROOM_CODE || config.ROOM_CODE,
       RECONNECT_INTERVAL_MS: state.form.RECONNECT_INTERVAL_MS || config.RECONNECT_INTERVAL_MS,
@@ -994,6 +1029,21 @@ export function createSettingsUi(deps: SettingsUiDeps) {
 
   function setMarkColor(color: string) {
     state.mark.color = String(color || '').trim();
+  }
+
+  function setMarkForm(mark: { team?: string; color?: string; label?: string }) {
+    state.mark.team = String(mark?.team || 'neutral');
+    state.mark.color = String(mark?.color || '');
+    state.mark.label = String(mark?.label || '');
+  }
+
+  function setAutoRecognitionEnabled(enabled: boolean) {
+    state.form.AUTO_TEAM_FROM_NAME = Boolean(enabled);
+  }
+
+  function updateRelationState(patch: Record<string, unknown>) {
+    if (!patch || typeof patch !== 'object') return;
+    Object.assign(state.relation, patch);
   }
 
   function setServerFilterEnabled(enabled: boolean) {
@@ -1091,6 +1141,9 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     getSelectedPlayerId,
     getMarkForm,
     setMarkColor,
+    setMarkForm,
+    setAutoRecognitionEnabled,
+    updateRelationState,
     setServerFilterEnabled,
     setTargetDimension,
     isPanelVisible,

@@ -4,9 +4,6 @@ export const STORAGE_KEY = APP_META.storageKey;
 export const ADMIN_NETWORK_PROTOCOL_VERSION = PROTOCOL_META.adminNetworkProtocolVersion;
 export const ADMIN_MIN_COMPATIBLE_NETWORK_PROTOCOL_VERSION = PROTOCOL_META.adminMinCompatibleNetworkProtocolVersion;
 export const LOCAL_PROGRAM_VERSION = `${APP_META.localProgramPrefix}-${__USERSCRIPT_VERSION__}`;
-export const AUTO_MARK_SYNC_INTERVAL_MS = 1200;
-export const AUTO_MARK_SYNC_MAX_PER_TICK = 12;
-
 export const DEFAULT_CONFIG = {
   ADMIN_WS_URL: 'ws://127.0.0.1:8765/web-map/ws',
   ROOM_CODE: 'default',
@@ -50,8 +47,10 @@ export const DEFAULT_CONFIG = {
   BATTLE_CHUNK_SHOW_OUTLINE: true,
   BATTLE_CHUNK_DEBUG: false,
   AUTO_TEAM_FROM_NAME: true,
-  FRIENDLY_TAGS: 'xxx',
-  ENEMY_TAGS: 'yyy',
+  FRIENDLY_TAGS: '',
+  ENEMY_TAGS: '',
+  RELATION_PROFILE: null,
+  LOCAL_PLAYER_MARKS: {},
   TEAM_COLOR_FRIENDLY: '#3b82f6',
   TEAM_COLOR_ENEMY: '#ef4444',
   TEAM_COLOR_NEUTRAL: '#94a3b8',

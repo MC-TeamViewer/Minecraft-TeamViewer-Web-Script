@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { stringifyDebugJson } from '../../utils/debugJson';
 
 type PlayerOption = {
@@ -52,6 +52,30 @@ type OverlayUiState = {
     team: string;
     color: string;
     label: string;
+  };
+  relation: {
+    profile: null | {
+      localTown: string;
+      friendlyTownCount: number;
+      enemyTownCount: number;
+      friendlyPlayerCount: number;
+      collectedAtUtcMs: number;
+    };
+    localMarkCount: number;
+    friendlyTagCount: number;
+    enemyTagCount: number;
+    selectedResult: string;
+    importVisible: boolean;
+    importFallback: boolean;
+    importText: string;
+    importError: string;
+    preview: null | {
+      localTown: string;
+      friendlyTownCount: number;
+      enemyTownCount: number;
+      friendlyPlayerCount: number;
+      collectedAtUtcMs: number;
+    };
   };
   form: {
     ADMIN_WS_URL: string;
@@ -222,6 +246,11 @@ type OverlayUiActions = {
   onMarkApply: () => void;
   onMarkClear: () => void;
   onMarkClearAll: () => void;
+  onRelationImportRequest: () => void;
+  onRelationImportText: (text: string) => void;
+  onRelationImportConfirm: () => void;
+  onRelationImportCancel: () => void;
+  onRelationProfileClear: () => void;
   onServerFilterToggle: (enabled: boolean) => void;
   onTeamChanged: (team: string) => void;
   onPlayerSelectionChanged: () => void;
@@ -251,6 +280,13 @@ const quickLabels = ['侦查', '重点观察', '突击组', '运输', '危险'];
 const hasPlayers = computed(() => props.state.players.length > 0);
 const hasMapPlayers = computed(() => props.state.mapPlayers.length > 0);
 const configMenuVisible = ref(false);
+const relationPasteInput = ref<HTMLTextAreaElement | null>(null);
+
+watch(() => props.state.relation.importFallback, async (visible) => {
+  if (!visible) return;
+  await nextTick();
+  relationPasteInput.value?.focus();
+});
 
 const serverProtocolToneClass = computed(() => {
   if (props.state.overview.hasError) return 'is-error';
@@ -290,6 +326,10 @@ function onServerFilterChange() {
 
 function onPlayerSelectionChanged() {
   props.actions.onPlayerSelectionChanged();
+}
+
+function onRelationImportInput() {
+  props.actions.onRelationImportText(String(props.state.relation.importText || ''));
 }
 
 function onOverviewDimensionChanged() {
@@ -506,8 +546,8 @@ function formatDimensionBucket(item: {
           <small>URL / 房间 / 重连</small>
         </button>
         <button id="nodemc-overlay-open-mark" type="button" class="n-link-btn n-quick-action" @click="setPage('mark')">
-          <span>玩家标记</span>
-          <small>集中处理选人、阵营和标签</small>
+          <span>敌友关系</span>
+          <small>导入 Mod 档案与管理个人标记</small>
         </button>
         <button id="nodemc-overlay-open-display" type="button" class="n-link-btn n-quick-action" @click="setPage('display')">
           <span>显示设置</span>
@@ -585,13 +625,74 @@ function formatDimensionBucket(item: {
   <div class="n-page" :class="{ active: state.page === 'mark' }" id="nodemc-overlay-page-mark">
     <div class="n-nav-row">
       <div>
-        <div class="n-subtitle" style="margin: 0">玩家标记</div>
+        <div class="n-subtitle" style="margin: 0">敌友关系</div>
+        <div class="n-section-copy">所有设置仅保存在当前浏览器的这个地图站点，不会写入 TeamViewRelay 房间。</div>
       </div>
       <button id="nodemc-overlay-back-main-from-mark" type="button" class="n-link-btn" @click="setPage('main')">返回概览</button>
     </div>
 
     <div class="n-card">
-      <div class="n-subtitle">定向标记玩家</div>
+      <div class="n-subtitle">从 Minecraft Mod 导入</div>
+      <template v-if="state.relation.profile">
+        <div class="n-section-copy">
+          当前本城：<strong>{{ state.relation.profile.localTown }}</strong> ·
+          友方城镇 {{ state.relation.profile.friendlyTownCount }} ·
+          敌方城镇 {{ state.relation.profile.enemyTownCount }} ·
+          友方成员 {{ state.relation.profile.friendlyPlayerCount }}
+        </div>
+        <div class="n-dirty-hint">游戏采集时间：{{ formatTimestamp(state.relation.profile.collectedAtUtcMs) }}</div>
+      </template>
+      <div v-else class="n-section-copy">
+        1. 游戏内运行 <code>/town</code> 或 <code>/t</code>；2. 在 Mod 的“Tab 标签敌我识别”插件页点击复制；3. 回到这里导入。
+      </div>
+      <div class="n-btns">
+        <button id="nodemc-relation-import" type="button" class="n-btn-primary" @click="actions.onRelationImportRequest">从剪贴板导入</button>
+        <button v-if="state.relation.profile" id="nodemc-relation-clear" type="button" class="n-btn-ghost" @click="actions.onRelationProfileClear">清除 Mod 档案</button>
+      </div>
+
+      <div v-if="state.relation.importVisible" class="n-card full-width">
+        <div v-if="state.relation.importFallback" class="n-row full-width">
+          <label>浏览器未开放剪贴板读取，请在下方按 Ctrl+V</label>
+          <textarea
+            ref="relationPasteInput"
+            v-model="state.relation.importText"
+            id="nodemc-relation-import-text"
+            rows="5"
+            placeholder="粘贴 Mod 复制的 team_view_relay_relation_profile JSON"
+            @input="onRelationImportInput"
+          ></textarea>
+        </div>
+        <div v-if="state.relation.importError" class="n-dirty-hint full-width">{{ state.relation.importError }}</div>
+        <template v-if="state.relation.preview">
+          <div class="n-subtitle">导入预览</div>
+          <div class="n-section-copy">
+            本城 <strong>{{ state.relation.preview.localTown }}</strong> ·
+            友方城镇 {{ state.relation.preview.friendlyTownCount }} ·
+            敌方城镇 {{ state.relation.preview.enemyTownCount }} ·
+            友方成员 {{ state.relation.preview.friendlyPlayerCount }}
+          </div>
+          <div class="n-dirty-hint">
+            将替换上一次 Mod 自动档案，并启用自动识别；逐玩家标记和手动标签保持不变。
+          </div>
+        </template>
+        <div class="n-btns full-width">
+          <button v-if="state.relation.preview" id="nodemc-relation-import-confirm" type="button" class="n-btn-primary" @click="actions.onRelationImportConfirm">替换 Mod 自动档案</button>
+          <button type="button" class="n-btn-ghost" @click="actions.onRelationImportCancel">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="n-card">
+      <div class="n-subtitle">判定优先级</div>
+      <div class="n-section-copy"><strong>1. 逐玩家标记</strong>（精确覆盖，当前 {{ state.relation.localMarkCount }} 项）</div>
+      <div class="n-section-copy"><strong>2. Mod 自动档案</strong>（成员和城镇精确匹配）</div>
+      <div class="n-section-copy"><strong>3. 手动标签</strong>（模糊包含补充，友方 {{ state.relation.friendlyTagCount }} / 敌方 {{ state.relation.enemyTagCount }} 项）</div>
+      <div class="n-dirty-hint">同一玩家只采用最先命中的关系；逐玩家设置为“中立”也会覆盖自动结果。</div>
+    </div>
+
+    <div class="n-card">
+      <div class="n-subtitle">逐玩家标记</div>
+      <div class="n-section-copy">仅保存在此浏览器，不会发送到房间或 Mod。</div>
       <div class="n-row full-width">
         <select
           id="nodemc-mark-player-select"
@@ -610,6 +711,7 @@ function formatDimensionBucket(item: {
           </option>
         </select>
       </div>
+      <div v-if="state.relation.selectedResult" class="n-dirty-hint">当前判定：{{ state.relation.selectedResult }}</div>
       <div class="n-segmented full-width">
         <button type="button" class="n-segment-btn is-friendly" :class="{ active: state.mark.team === 'friendly' }" @click="applyTeamPreset('friendly')">友军</button>
         <button type="button" class="n-segment-btn is-neutral" :class="{ active: state.mark.team === 'neutral' }" @click="applyTeamPreset('neutral')">中立</button>
@@ -637,16 +739,16 @@ function formatDimensionBucket(item: {
     </div>
 
     <div class="n-card">
-      <div class="n-subtitle">自动识别标签</div>
+      <div class="n-subtitle">手动补充标签</div>
       <div class="n-row">
-        <label>友军标签（逗号分隔，按游戏中的前缀识别）</label>
-        <input v-model="state.form.FRIENDLY_TAGS" @input="markMainTextDirty" id="nodemc-overlay-friendly-tags" type="text" placeholder="xxx,队友" />
+        <label>友军标签（逗号分隔，模糊包含匹配）</label>
+        <input v-model="state.form.FRIENDLY_TAGS" @input="markMainTextDirty" id="nodemc-overlay-friendly-tags" type="text" placeholder="盟友城,队友" />
       </div>
       <div class="n-row">
-        <label>敌军标签（逗号分隔，按游戏中的前缀识别）</label>
-        <input v-model="state.form.ENEMY_TAGS" @input="markMainTextDirty" id="nodemc-overlay-enemy-tags" type="text" placeholder="yyy,红队" />
+        <label>敌军标签（逗号分隔，模糊包含匹配）</label>
+        <input v-model="state.form.ENEMY_TAGS" @input="markMainTextDirty" id="nodemc-overlay-enemy-tags" type="text" placeholder="敌对城,红队" />
       </div>
-      <label class="n-check full-width"><input v-model="state.form.AUTO_TEAM_FROM_NAME" @change="triggerAutoApply" id="nodemc-overlay-auto-team" type="checkbox" />按名字标签自动判定友敌</label>
+      <label class="n-check full-width"><input v-model="state.form.AUTO_TEAM_FROM_NAME" @change="triggerAutoApply" id="nodemc-overlay-auto-team" type="checkbox" />启用 Mod 档案与手动标签自动识别</label>
       <div class="n-btns">
         <button id="nodemc-overlay-save" type="button" class="n-btn-primary" :disabled="!state.dirty.mainText" @click="saveMainText">保存识别规则</button>
       </div>

@@ -2,7 +2,6 @@ import {
   getPlayerDataNode,
   normalizeColor,
   normalizeDimension,
-  normalizeMarkSource,
   normalizeTeam,
   parseMcDisplayName,
   readNumber,
@@ -13,13 +12,10 @@ type MapProjectionDeps = {
   page: Window;
   config: Record<string, any>;
   overlayStyleText: string;
-  getPlayerMark: (playerId: string) => any;
   getTabPlayerInfo: (playerId: string) => any;
-  getTabPlayerName: (playerId: string) => string | null;
-  autoTeamFromName: (nameText: string) => any;
+  resolvePlayerRelation: (playerId: string, playerName: string, tabInfo: any) => any;
   getConfiguredTeamColor: (team: string) => string;
-  maybeSyncAutoDetectedMarks: (candidates: any[]) => void;
-  getLatestPlayerMarks: () => Record<string, any>;
+  getLocalPlayerMarks: () => Record<string, any>;
   getBattleChunkMeta?: (chunkId: string) => any;
   getWsConnected: () => boolean;
   onCreateTacticalWaypoint?: (payload: {
@@ -2325,7 +2321,6 @@ export function createMapProjection(deps: MapProjectionDeps) {
     const wantedDim = normalizeDimension(CONFIG.TARGET_DIMENSION);
     const nextIds = new Set<string>();
     const nextPlayerIds = new Set<string>();
-    const autoMarkSyncCandidates: any[] = [];
     const reporterIdentities = getReportingPlayerIdentities(snapshot);
 
     if (players && typeof players === 'object') {
@@ -2342,48 +2337,8 @@ export function createMapProjection(deps: MapProjectionDeps) {
 
         const health = readNumber(data.health);
         const name = String(data.playerName || data.playerUUID || playerId);
-        const existingMark = deps.getPlayerMark(String(playerId));
         const tabInfo = deps.getTabPlayerInfo(String(playerId));
-        const autoName = deps.getTabPlayerName(String(playerId)) || name;
-        // 优先使用包含城镇信息的显示名进行自动标记识别
-        const displayNameForAutoMark = (tabInfo && tabInfo.teamText) ? `[${tabInfo.teamText}] ${autoName}` : autoName;
-        const autoMark = deps.autoTeamFromName(displayNameForAutoMark);
-        const existingMarkSource = existingMark ? normalizeMarkSource(existingMark.source) : 'manual';
-        const existingActsAsAuto = Boolean(existingMark) && existingMarkSource === 'auto';
-        const isManualMark = Boolean(existingMark) && !existingActsAsAuto;
-
-        if (isManualMark) {
-          // best-effort: keep auto cache clean via clear candidate logic
-        }
-
-        if (!isManualMark) {
-          if (autoMark && (autoMark.team === 'friendly' || autoMark.team === 'enemy')) {
-            const desiredTeam = normalizeTeam(autoMark.team);
-            const desiredColor = normalizeColor(autoMark.color, deps.getConfiguredTeamColor(desiredTeam));
-            const hasSameAutoMark = Boolean(existingMark)
-              && existingActsAsAuto
-              && normalizeTeam(existingMark.team) === desiredTeam
-              && normalizeColor(existingMark.color, deps.getConfiguredTeamColor(desiredTeam)) === desiredColor;
-
-            if (!hasSameAutoMark) {
-              autoMarkSyncCandidates.push({
-                action: 'set',
-                playerId,
-                team: desiredTeam,
-                color: desiredColor,
-              });
-            }
-          } else if (existingActsAsAuto) {
-            autoMarkSyncCandidates.push({
-              action: 'clear',
-              playerId,
-            });
-          }
-        }
-
-        const effectiveMark = isManualMark
-          ? existingMark
-          : (autoMark || (existingActsAsAuto ? null : existingMark));
+        const effectiveMark = deps.resolvePlayerRelation(String(playerId), name, tabInfo);
 
         const townInfo = tabInfo && tabInfo.teamText
           ? {
@@ -2526,8 +2481,6 @@ export function createMapProjection(deps: MapProjectionDeps) {
     removeMissingBattleChunks(nextBattleChunkIds);
     removeMissingReporterEffects(nextPlayerIds);
     rebuildReporterEffectLayers(map);
-    deps.maybeSyncAutoDetectedMarks(autoMarkSyncCandidates);
-
     syncOverlayState();
   }
 
@@ -2540,7 +2493,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
       source: CONFIG.ADMIN_WS_URL,
       dimension: CONFIG.TARGET_DIMENSION,
       wsConnected: deps.getWsConnected(),
-      playerMarks: deps.getLatestPlayerMarks(),
+      localPlayerMarks: deps.getLocalPlayerMarks(),
     };
     (PAGE as any).__TEAM_VIEW_RELAY_OVERLAY__ = overlayState;
     (PAGE as any).__NODEMC_PLAYER_OVERLAY__ = overlayState;
@@ -2590,7 +2543,6 @@ export function createMapProjection(deps: MapProjectionDeps) {
     playerId: string,
     wantedDim: string,
     reporterIdentities: ReporterIdentitySet,
-    autoMarkSyncCandidates: any[],
   ) {
     const players = snapshot && typeof snapshot === 'object' ? snapshot.players : null;
     const rawNode = players && typeof players === 'object' ? (players as Record<string, any>)[playerId] : null;
@@ -2618,42 +2570,8 @@ export function createMapProjection(deps: MapProjectionDeps) {
 
     const health = readNumber(data.health);
     const name = String(data.playerName || data.playerUUID || playerId);
-    const existingMark = deps.getPlayerMark(String(playerId));
     const tabInfo = deps.getTabPlayerInfo(String(playerId));
-    const autoName = deps.getTabPlayerName(String(playerId)) || name;
-    const displayNameForAutoMark = (tabInfo && tabInfo.teamText) ? `[${tabInfo.teamText}] ${autoName}` : autoName;
-    const autoMark = deps.autoTeamFromName(displayNameForAutoMark);
-    const existingMarkSource = existingMark ? normalizeMarkSource(existingMark.source) : 'manual';
-    const existingActsAsAuto = Boolean(existingMark) && existingMarkSource === 'auto';
-    const isManualMark = Boolean(existingMark) && !existingActsAsAuto;
-
-    if (!isManualMark) {
-      if (autoMark && (autoMark.team === 'friendly' || autoMark.team === 'enemy')) {
-        const desiredTeam = normalizeTeam(autoMark.team);
-        const desiredColor = normalizeColor(autoMark.color, deps.getConfiguredTeamColor(desiredTeam));
-        const hasSameAutoMark = Boolean(existingMark)
-          && existingActsAsAuto
-          && normalizeTeam(existingMark.team) === desiredTeam
-          && normalizeColor(existingMark.color, deps.getConfiguredTeamColor(desiredTeam)) === desiredColor;
-        if (!hasSameAutoMark) {
-          autoMarkSyncCandidates.push({
-            action: 'set',
-            playerId,
-            team: desiredTeam,
-            color: desiredColor,
-          });
-        }
-      } else if (existingActsAsAuto) {
-        autoMarkSyncCandidates.push({
-          action: 'clear',
-          playerId,
-        });
-      }
-    }
-
-    const effectiveMark = isManualMark
-      ? existingMark
-      : (autoMark || (existingActsAsAuto ? null : existingMark));
+    const effectiveMark = deps.resolvePlayerRelation(String(playerId), name, tabInfo);
 
     const townInfo = tabInfo && tabInfo.teamText
       ? {
@@ -2802,10 +2720,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     const players = snapshot && typeof snapshot === 'object' ? snapshot.players : null;
     const playerIds = players && typeof players === 'object' ? Object.keys(players) : [];
     const reporterIdentities = getReportingPlayerIdentities(snapshot);
-    const autoMarkSyncCandidates: any[] = [];
-
     const shouldRefreshAllPlayers =
-      changeSet.dirtyScopes.playerMarks ||
       changeSet.dirtyScopes.tabState ||
       changeSet.dirtyScopes.connections;
 
@@ -2818,11 +2733,11 @@ export function createMapProjection(deps: MapProjectionDeps) {
 
     if (shouldRefreshAllPlayers) {
       for (const playerId of playerIds) {
-        applySinglePlayerUpdate(map, snapshot, String(playerId), wantedDim, reporterIdentities, autoMarkSyncCandidates);
+        applySinglePlayerUpdate(map, snapshot, String(playerId), wantedDim, reporterIdentities);
       }
     } else if (changeSet.dirtyScopes.players) {
       for (const playerId of changeSet.upsertIds.players) {
-        applySinglePlayerUpdate(map, snapshot, String(playerId), wantedDim, reporterIdentities, autoMarkSyncCandidates);
+        applySinglePlayerUpdate(map, snapshot, String(playerId), wantedDim, reporterIdentities);
       }
     }
 
@@ -2851,7 +2766,6 @@ export function createMapProjection(deps: MapProjectionDeps) {
       rebuildReporterEffectLayers(map);
     }
 
-    deps.maybeSyncAutoDetectedMarks(autoMarkSyncCandidates);
     syncOverlayState();
   }
 

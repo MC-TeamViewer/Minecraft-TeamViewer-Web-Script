@@ -15,22 +15,27 @@ import {
   getConfiguredTeamColor,
   normalizeColor,
   normalizeDimension,
-  normalizeMarkSource,
   normalizeRoomCode,
   normalizeTeam,
   normalizeWsUrl,
   parseMcDisplayName,
-  parseTagList,
   readNumber,
   sanitizeConfig,
   getPlayerDataNode,
 } from './utils/overlayUtils';
 import { normalizeDebugJsonValue, stringifyDebugJson } from './utils/debugJson';
-import { createAutoMarkSyncManager } from './core/autoMarkSync';
 import {
-  buildCommandPlayerMarkClear,
-  buildCommandPlayerMarkClearAll,
-  buildCommandPlayerMarkSet,
+  extractTownCandidates,
+  normalizePlayerId,
+  normalizeRelationText,
+  parseManualRelationTags,
+  parseRelationProfileText,
+  relationSourceLabel,
+  resolvePersonalRelation,
+  sanitizeLocalPlayerMarks,
+  sanitizeRelationProfile,
+} from './core/relationProfile';
+import {
   buildCommandSameServerFilterSet,
   buildCommandTacticalWaypointDelete,
   buildCommandTacticalWaypointSet,
@@ -46,7 +51,7 @@ import { createSettingsUi } from './ui/settingsUi';
   const CONFIG = { ...DEFAULT_CONFIG };
 
   let latestSnapshot: Record<string, any> | null = null;
-  let latestPlayerMarks: Record<string, any> = {};
+  let pendingRelationProfile: Record<string, any> | null = null;
   let lastErrorText: string | null = null;
   let wsConnected = false;
   let sameServerFilterEnabled = false;
@@ -74,6 +79,8 @@ import { createSettingsUi } from './ui/settingsUi';
   let cachedFriendlyTags: string[] = [];
   let cachedEnemyTags: string[] = [];
   let cachedAutoTeamTagsKey = '';
+  let cachedRawRelationProfile: unknown = Symbol('uninitialized_relation_profile');
+  let cachedRelationProfile: ReturnType<typeof sanitizeRelationProfile> = null;
 
   type TabPlayerInfo = {
     name: string;
@@ -82,6 +89,9 @@ import { createSettingsUi } from './ui/settingsUi';
     autoName: string | null;
     displayNameRaw: string;
     prefixedName: string;
+    scoreboardTeamId: string;
+    scoreboardPrefix: string;
+    scoreboardSuffix: string;
     matchedBy: 'uuid';
   };
 
@@ -114,25 +124,6 @@ import { createSettingsUi } from './ui/settingsUi';
 
   let wsClient: ReturnType<typeof createWebMapWsClient> | null = null;
 
-  const autoMarkSync = createAutoMarkSyncManager({
-    isWsOpen: () => Boolean(wsClient?.isWsOpen()),
-    sendWebMapCommand: (message) => wsClient ? wsClient.sendCommand(message) : false,
-    getConfiguredTeamColor: (team) => getConfiguredTeamColor(team, CONFIG),
-  });
-
-  function getPlayerMark(playerId: string) {
-    if (!latestPlayerMarks || typeof latestPlayerMarks !== 'object') return null;
-    const entry = latestPlayerMarks[playerId];
-    if (!entry || typeof entry !== 'object') return null;
-
-    const team = normalizeTeam(entry.team);
-    const color = normalizeColor(entry.color, getConfiguredTeamColor(team, CONFIG));
-    const label = typeof entry.label === 'string' && entry.label.trim() ? entry.label.trim() : null;
-    const sourceRaw = typeof entry.source === 'string' ? entry.source.trim().toLowerCase() : '';
-    const source = normalizeMarkSource(sourceRaw);
-    return { team, color, label, source };
-  }
-
   function getAutoTeamTagsCacheKey() {
     return [
       String(Boolean(CONFIG.AUTO_TEAM_FROM_NAME)),
@@ -153,53 +144,170 @@ import { createSettingsUi } from './ui/settingsUi';
       return;
     }
     cachedAutoTeamTagsKey = nextKey;
-    cachedFriendlyTags = parseTagList(CONFIG.FRIENDLY_TAGS);
-    cachedEnemyTags = parseTagList(CONFIG.ENEMY_TAGS);
+    cachedFriendlyTags = parseManualRelationTags(CONFIG.FRIENDLY_TAGS);
+    cachedEnemyTags = parseManualRelationTags(CONFIG.ENEMY_TAGS);
   }
 
-  function autoTeamFromName(nameText: string) {
-    if (!CONFIG.AUTO_TEAM_FROM_NAME) return null;
-    const name = String(nameText || '');
-    if (!name) return null;
+  function getLocalPlayerMarks() {
+    return CONFIG.LOCAL_PLAYER_MARKS && typeof CONFIG.LOCAL_PLAYER_MARKS === 'object'
+      ? CONFIG.LOCAL_PLAYER_MARKS
+      : {};
+  }
 
+  function getRelationProfile() {
+    if (CONFIG.RELATION_PROFILE !== cachedRawRelationProfile) {
+      cachedRawRelationProfile = CONFIG.RELATION_PROFILE;
+      cachedRelationProfile = sanitizeRelationProfile(CONFIG.RELATION_PROFILE);
+    }
+    return cachedRelationProfile;
+  }
+
+  function resolveWebPlayerRelation(playerId: string, fallbackName: string, tabInfo: TabPlayerInfo | null) {
     ensureParsedAutoTeamTags();
+    const directTeamId = normalizeRelationText(tabInfo?.scoreboardTeamId || '');
+    const townCandidates = extractTownCandidates(
+      tabInfo?.teamText,
+      tabInfo?.displayNameRaw,
+      tabInfo?.prefixedName,
+      tabInfo?.scoreboardPrefix,
+      tabInfo?.scoreboardSuffix,
+      tabInfo?.scoreboardTeamId,
+    );
+    if (directTeamId) townCandidates.push(directTeamId);
+    const playerName = String(tabInfo?.name || tabInfo?.autoName || fallbackName || '').trim();
+    const visibleText = [
+      tabInfo?.displayNameRaw,
+      tabInfo?.prefixedName,
+      tabInfo?.scoreboardPrefix,
+      tabInfo?.scoreboardSuffix,
+      tabInfo?.scoreboardTeamId,
+      tabInfo?.teamText,
+      playerName,
+    ].filter(Boolean).join(' ');
+    const resolved = resolvePersonalRelation({
+      player: { playerId, playerName, townCandidates, visibleText },
+      localMarks: getLocalPlayerMarks(),
+      profile: getRelationProfile(),
+      automaticEnabled: Boolean(CONFIG.AUTO_TEAM_FROM_NAME),
+      friendlyTags: cachedFriendlyTags,
+      enemyTags: cachedEnemyTags,
+    });
+    const team = normalizeTeam(resolved.team);
+    return {
+      team,
+      color: normalizeColor(resolved.mark?.color, getConfiguredTeamColor(team, CONFIG)),
+      label: resolved.mark?.label || '',
+      source: resolved.source,
+      sourceLabel: relationSourceLabel(resolved.source),
+    };
+  }
 
-    // 优先从 displayName 中提取方括号内的城镇名（如 [喀布尔]）进行标签匹配
-    const townNameMatch = name.match(/\[([^\]]+)\]/);
-    if (townNameMatch) {
-      const townName = townNameMatch[1];
-      if (cachedFriendlyTags.some((tag) => townName.includes(tag))) {
-        return {
-          team: 'friendly',
-          color: getConfiguredTeamColor('friendly', CONFIG),
-          label: '',
-        };
-      }
-      if (cachedEnemyTags.some((tag) => townName.includes(tag))) {
-        return {
-          team: 'enemy',
-          color: getConfiguredTeamColor('enemy', CONFIG),
-          label: '',
-        };
-      }
-    }
+  function relationProfileSummary(profile: Record<string, any> | null) {
+    if (!profile) return null;
+    return {
+      localTown: profile.localTown,
+      friendlyTownCount: Array.isArray(profile.friendlyTowns) ? profile.friendlyTowns.length : 0,
+      enemyTownCount: Array.isArray(profile.enemyTowns) ? profile.enemyTowns.length : 0,
+      friendlyPlayerCount: Array.isArray(profile.friendlyPlayerNames) ? profile.friendlyPlayerNames.length : 0,
+      collectedAtUtcMs: Number(profile.collectedAtUtcMs || 0),
+    };
+  }
 
-    // 如果没有城镇名，则使用完整名称进行匹配（兼容旧逻辑）
-    if (cachedFriendlyTags.some((tag) => name.includes(tag))) {
-      return {
-        team: 'friendly',
-        color: getConfiguredTeamColor('friendly', CONFIG),
-        label: '',
-      };
+  function syncRelationUiState() {
+    if (typeof settingsUi === 'undefined') return;
+    const profile = getRelationProfile();
+    const selectedId = settingsUi.getSelectedPlayerId();
+    let selectedResult = '';
+    if (selectedId) {
+      const tabInfo = getTabPlayerInfo(selectedId);
+      const data = getSnapshotPlayerData(selectedId);
+      const playerName = getCanonicalPlayerName(selectedId, tabInfo, data);
+      const resolved = resolveWebPlayerRelation(selectedId, playerName, tabInfo);
+      const teamLabel = resolved.team === 'friendly' ? '友军' : resolved.team === 'enemy' ? '敌军' : '中立';
+      selectedResult = `${teamLabel} · ${resolved.sourceLabel}`;
     }
-    if (cachedEnemyTags.some((tag) => name.includes(tag))) {
-      return {
-        team: 'enemy',
-        color: getConfiguredTeamColor('enemy', CONFIG),
-        label: '',
-      };
+    settingsUi.updateRelationState({
+      profile: relationProfileSummary(profile),
+      localMarkCount: Object.keys(getLocalPlayerMarks()).length,
+      friendlyTagCount: parseManualRelationTags(CONFIG.FRIENDLY_TAGS).length,
+      enemyTagCount: parseManualRelationTags(CONFIG.ENEMY_TAGS).length,
+      selectedResult,
+    });
+  }
+
+  function syncSelectedMarkForm() {
+    const selectedId = settingsUi.getSelectedPlayerId();
+    if (!selectedId) return;
+    const tabInfo = getTabPlayerInfo(selectedId);
+    const data = getSnapshotPlayerData(selectedId);
+    const playerName = getCanonicalPlayerName(selectedId, tabInfo, data);
+    settingsUi.setMarkForm(resolveWebPlayerRelation(selectedId, playerName, tabInfo));
+  }
+
+  function previewRelationImportText(text: string) {
+    const parsed = parseRelationProfileText(text);
+    pendingRelationProfile = parsed.ok && parsed.profile ? parsed.profile : null;
+    settingsUi.updateRelationState({
+      importVisible: true,
+      importText: text,
+      importError: parsed.ok ? '' : (parsed.error || '关系档案解析失败'),
+      preview: relationProfileSummary(pendingRelationProfile),
+    });
+  }
+
+  async function requestRelationImport() {
+    pendingRelationProfile = null;
+    settingsUi.updateRelationState({
+      importVisible: true,
+      importFallback: false,
+      importText: '',
+      importError: '',
+      preview: null,
+    });
+    try {
+      if (!PAGE.navigator.clipboard?.readText) throw new Error('clipboard_read_unavailable');
+      const text = await PAGE.navigator.clipboard.readText();
+      if (!String(text || '').trim()) throw new Error('clipboard_empty');
+      previewRelationImportText(text);
+    } catch (_) {
+      settingsUi.updateRelationState({
+        importVisible: true,
+        importFallback: true,
+        importError: '无法直接读取剪贴板，请在下方按 Ctrl+V 粘贴 Mod 导出的关系档案。',
+        preview: null,
+      });
     }
-    return null;
+  }
+
+  function cancelRelationImport() {
+    pendingRelationProfile = null;
+    settingsUi.updateRelationState({
+      importVisible: false,
+      importFallback: false,
+      importText: '',
+      importError: '',
+      preview: null,
+    });
+  }
+
+  function confirmRelationImport() {
+    if (!pendingRelationProfile) {
+      settingsUi.updateRelationState({ importError: '请先粘贴并解析有效的 Mod 关系档案' });
+      return;
+    }
+    CONFIG.RELATION_PROFILE = pendingRelationProfile;
+    CONFIG.AUTO_TEAM_FROM_NAME = true;
+    settingsUi.setAutoRecognitionEnabled(true);
+    saveConfigToStorage();
+    cancelRelationImport();
+    refreshPersonalRelations('状态: 已替换 Mod 自动档案，逐玩家标记和手动标签保持不变');
+  }
+
+  function clearRelationProfile() {
+    if (!PAGE.confirm('确定清除当前 Mod 自动关系档案吗？逐玩家标记和手动标签会保留。')) return;
+    CONFIG.RELATION_PROFILE = null;
+    saveConfigToStorage();
+    refreshPersonalRelations('状态: 已清除 Mod 自动档案');
   }
 
   function composeDisplayLabel(rawLabel: string, rawPlayerName: string) {
@@ -250,6 +358,9 @@ import { createSettingsUi } from './ui/settingsUi';
       autoName: name || parsedDisplay.plain || prefixedName || null,
       displayNameRaw,
       prefixedName,
+      scoreboardTeamId: String(node.scoreboardTeamId || node.teamId || '').trim(),
+      scoreboardPrefix: String(node.scoreboardPrefix || '').trim(),
+      scoreboardSuffix: suffixName,
       matchedBy: 'uuid',
     };
   }
@@ -262,6 +373,9 @@ import { createSettingsUi } from './ui/settingsUi';
       autoName: next.autoName || previous.autoName,
       displayNameRaw: next.displayNameRaw || previous.displayNameRaw,
       prefixedName: next.prefixedName || previous.prefixedName,
+      scoreboardTeamId: next.scoreboardTeamId || previous.scoreboardTeamId,
+      scoreboardPrefix: next.scoreboardPrefix || previous.scoreboardPrefix,
+      scoreboardSuffix: next.scoreboardSuffix || previous.scoreboardSuffix,
       matchedBy: 'uuid',
     };
   }
@@ -589,15 +703,7 @@ import { createSettingsUi } from './ui/settingsUi';
 
     const tabInfo = getTabPlayerInfo(normalizedId);
     const playerName = getCanonicalPlayerName(normalizedId, tabInfo, data);
-    const displayNameForAutoMark = tabInfo?.teamText ? `${tabInfo.teamText} ${playerName}` : playerName;
-    const existingMark = getPlayerMark(normalizedId);
-    const autoMark = autoTeamFromName(displayNameForAutoMark);
-    const existingMarkSource = existingMark ? normalizeMarkSource(existingMark.source) : 'manual';
-    const existingActsAsAuto = Boolean(existingMark) && existingMarkSource === 'auto';
-    const isManualMark = Boolean(existingMark) && !existingActsAsAuto;
-    const effectiveMark = isManualMark
-      ? existingMark
-      : (autoMark || (existingActsAsAuto ? null : existingMark));
+    const effectiveMark = resolveWebPlayerRelation(normalizedId, playerName, tabInfo);
     const team = normalizeTeam(effectiveMark?.team || 'neutral');
     const teamLabelMap: Record<string, string> = {
       friendly: '友军',
@@ -787,15 +893,6 @@ import { createSettingsUi } from './ui/settingsUi';
       }
     }
 
-    if (changeSet.dirtyScopes.playerMarks) {
-      for (const playerId of changeSet.deleteIds.playerMarks) {
-        upsertMapPlayerRow(String(playerId));
-      }
-      for (const playerId of changeSet.upsertIds.playerMarks) {
-        upsertMapPlayerRow(String(playerId));
-      }
-    }
-
     onlinePlayerCount = playerSelectorRowById.size;
     visibleMapPlayerCount = mapPlayerRowById.size;
     lastPlayerDeriveMs = Math.max(0, performance.now() - deriveStartedAt);
@@ -805,13 +902,10 @@ import { createSettingsUi } from './ui/settingsUi';
     page: PAGE,
     config: CONFIG,
     overlayStyleText: OVERLAY_STYLE_TEXT,
-    getPlayerMark,
     getTabPlayerInfo,
-    getTabPlayerName,
-    autoTeamFromName,
+    resolvePlayerRelation: resolveWebPlayerRelation,
     getConfiguredTeamColor: (team) => getConfiguredTeamColor(team, CONFIG),
-    maybeSyncAutoDetectedMarks: autoMarkSync.maybeSyncAutoDetectedMarks,
-    getLatestPlayerMarks: () => latestPlayerMarks,
+    getLocalPlayerMarks,
     getBattleChunkMeta: (chunkId) => wsClient?.getBattleChunkMeta(chunkId),
     getWsConnected: () => wsConnected,
     isDebugEnabled: () => isDebugPanelEnabled(),
@@ -929,6 +1023,7 @@ import { createSettingsUi } from './ui/settingsUi';
         Object.assign(CONFIG, parsed.config);
         saveConfigToStorage();
         settingsUi.fillFormFromConfig(CONFIG, (team) => getConfiguredTeamColor(team, CONFIG));
+        syncRelationUiState();
         rebuildDerivedPlayersForCurrentState();
         mapProjection.applyLatestSnapshotIfPossible(latestSnapshot);
         wsClient?.reconnect();
@@ -1263,6 +1358,7 @@ import { createSettingsUi } from './ui/settingsUi';
     mapProjection.ensureMapZoomController();
     mapProjection.ensureMapInteractionGuard();
     mapProjection.applyLatestSnapshotIfPossible(latestSnapshot);
+    syncRelationUiState();
     updateUiStatus();
   }
 
@@ -1277,7 +1373,21 @@ import { createSettingsUi } from './ui/settingsUi';
     return ok;
   }
 
-  function applyMarkFormToServer() {
+  function refreshPersonalRelations(statusText = '') {
+    rebuildDerivedPlayersForCurrentState();
+    mapProjection.applyLatestSnapshotIfPossible(latestSnapshot);
+    flushVisiblePlayerUi({
+      forceSelector: settingsUi.isPanelVisible() && settingsUi.getCurrentPage() === 'mark',
+      forceMapPlayerList: settingsUi.isPlayerListVisible(),
+    });
+    syncSelectedMarkForm();
+    syncRelationUiState();
+    lastErrorText = null;
+    if (statusText) settingsUi.updateStatus(statusText);
+    updateUiStatus();
+  }
+
+  function applyMarkFormLocally() {
     const markForm = settingsUi.getMarkForm();
     const resolved = resolvePlayerIdFromInput();
     if (!resolved.ok) {
@@ -1290,21 +1400,21 @@ import { createSettingsUi } from './ui/settingsUi';
     const color = normalizeColor(markForm.color || getConfiguredTeamColor(team, CONFIG), getConfiguredTeamColor(team, CONFIG));
     const label = markForm.label;
 
-    const ok = sendWebMapCommand(buildCommandPlayerMarkSet({
-      playerId: resolved.playerId,
-      team,
-      color,
-      label,
-      source: 'manual',
-    }));
-    if (ok) {
-      autoMarkSync.clearPlayerCache(resolved.playerId);
-      lastErrorText = null;
+    const playerId = normalizePlayerId(resolved.playerId);
+    if (!playerId) {
+      lastErrorText = '玩家 UUID 无效，无法保存本地标记';
       updateUiStatus();
+      return;
     }
+    CONFIG.LOCAL_PLAYER_MARKS = sanitizeLocalPlayerMarks({
+      ...getLocalPlayerMarks(),
+      [playerId]: { team, color, label, updatedAt: Date.now() },
+    });
+    saveConfigToStorage();
+    refreshPersonalRelations('状态: 已保存本地玩家标记（不会发送到房间）');
   }
 
-  function clearMarkOnServer() {
+  function clearLocalPlayerMark() {
     const resolved = resolvePlayerIdFromInput();
     if (!resolved.ok) {
       lastErrorText = resolved.error;
@@ -1312,21 +1422,18 @@ import { createSettingsUi } from './ui/settingsUi';
       return;
     }
 
-    const ok = sendWebMapCommand(buildCommandPlayerMarkClear(resolved.playerId));
-    if (ok) {
-      autoMarkSync.clearPlayerCache(resolved.playerId);
-      lastErrorText = null;
-      updateUiStatus();
-    }
+    const playerId = normalizePlayerId(resolved.playerId);
+    const nextMarks = { ...getLocalPlayerMarks() };
+    delete nextMarks[playerId];
+    CONFIG.LOCAL_PLAYER_MARKS = sanitizeLocalPlayerMarks(nextMarks);
+    saveConfigToStorage();
+    refreshPersonalRelations('状态: 已清除该玩家的本地标记');
   }
 
-  function clearAllMarksOnServer() {
-    const ok = sendWebMapCommand(buildCommandPlayerMarkClearAll());
-    if (ok) {
-      autoMarkSync.reset();
-      lastErrorText = null;
-      updateUiStatus();
-    }
+  function clearAllLocalPlayerMarks() {
+    CONFIG.LOCAL_PLAYER_MARKS = {};
+    saveConfigToStorage();
+    refreshPersonalRelations('状态: 已清空全部本地玩家标记');
   }
 
   function setSameServerFilter(enabled: boolean) {
@@ -1364,6 +1471,7 @@ import { createSettingsUi } from './ui/settingsUi';
       rebuildDerivedPlayersForCurrentState();
       saveConfigToStorage();
       settingsUi.fillFormFromConfig(CONFIG, (team) => getConfiguredTeamColor(team, CONFIG));
+      syncRelationUiState();
       mapProjection.ensureMapZoomController();
       mapProjection.applyLatestSnapshotIfPossible(latestSnapshot);
       flushVisiblePlayerUi({
@@ -1376,15 +1484,22 @@ import { createSettingsUi } from './ui/settingsUi';
     onRefresh: () => {
       wsClient?.reconnect();
     },
-    onMarkApply: applyMarkFormToServer,
-    onMarkClear: clearMarkOnServer,
-    onMarkClearAll: clearAllMarksOnServer,
+    onMarkApply: applyMarkFormLocally,
+    onMarkClear: clearLocalPlayerMark,
+    onMarkClearAll: clearAllLocalPlayerMarks,
+    onRelationImportRequest: () => { void requestRelationImport(); },
+    onRelationImportText: previewRelationImportText,
+    onRelationImportConfirm: confirmRelationImport,
+    onRelationImportCancel: cancelRelationImport,
+    onRelationProfileClear: clearRelationProfile,
     onServerFilterToggle: setSameServerFilter,
     onTeamChanged: (team) => {
       settingsUi.setMarkColor(getConfiguredTeamColor(normalizeTeam(team), CONFIG));
     },
     onPlayerSelectionChanged: () => {
       lastErrorText = null;
+      syncSelectedMarkForm();
+      syncRelationUiState();
       updateUiStatus();
     },
     onTogglePlayerList: (visible) => {
@@ -1574,8 +1689,6 @@ import { createSettingsUi } from './ui/settingsUi';
       mapProjection.cleanup();
       settingsUi.cleanup();
       wsClient?.prepareForPageUnload?.();
-      autoMarkSync.reset();
-
       try { const s2 = document.getElementById('nodemc-projection-style'); if (s2) s2.remove(); } catch (_) {}
 
       try { delete PAGE.__TEAM_VIEW_RELAY_OVERLAY_DEBUG__; } catch (_) {}
@@ -1620,6 +1733,7 @@ import { createSettingsUi } from './ui/settingsUi';
         return;
       }
       settingsUi.fillFormFromConfig(CONFIG, (team) => getConfiguredTeamColor(team, CONFIG));
+      syncRelationUiState();
       updateUiStatus();
     }, delay);
   }
@@ -1672,10 +1786,8 @@ import { createSettingsUi } from './ui/settingsUi';
         latestSnapshot = snapshot;
         sameServerFilterEnabled = Boolean(snapshot?.tabState?.enabled);
         settingsUi.setServerFilterEnabled(sameServerFilterEnabled);
-        latestPlayerMarks = snapshot && typeof snapshot.playerMarks === 'object' && snapshot.playerMarks
-          ? snapshot.playerMarks
-          : {};
         syncDerivedPlayersForChange(changeSet);
+        syncRelationUiState();
         lastErrorText = null;
         mapProjection.applySnapshotUpdate(snapshot, changeSet);
         flushVisiblePlayerUi();

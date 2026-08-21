@@ -7,9 +7,6 @@ import {
 import { normalizeDimension, normalizeRoomCode } from '../utils/overlayUtils';
 import {
   BattleChunkMetaRequestSchema,
-  CommandPlayerMarkClearAllSchema,
-  CommandPlayerMarkClearSchema,
-  CommandPlayerMarkSetSchema,
   CommandSameServerFilterSetSchema,
   CommandTacticalWaypointSetSchema,
   ResyncRequestSchema,
@@ -373,56 +370,6 @@ export function buildWebMapHandshake(roomCode: string): WebMapOutboundPacket {
       minimumCompatibleNetworkProtocolVersion: ADMIN_MIN_COMPATIBLE_NETWORK_PROTOCOL_VERSION,
       localProgramVersion: LOCAL_PROGRAM_VERSION,
       roomCode: normalizeRoomCode(roomCode),
-    }),
-  });
-}
-
-export function buildCommandPlayerMarkSet(payload: {
-  playerId: string;
-  team: string;
-  color: string;
-  label?: string;
-  source: 'auto' | 'manual';
-}): WebMapOutboundPacket {
-  return createWebMapEnvelope({
-    case: 'webMapCommand',
-    value: create(WebMapCommandSchema, {
-      command: {
-        case: 'setPlayerMark',
-        value: create(CommandPlayerMarkSetSchema, {
-          playerId: payload.playerId,
-          team: payload.team,
-          color: payload.color,
-          label: payload.label,
-          source: payload.source,
-        }),
-      },
-    }),
-  });
-}
-
-export function buildCommandPlayerMarkClear(playerId: string): WebMapOutboundPacket {
-  return createWebMapEnvelope({
-    case: 'webMapCommand',
-    value: create(WebMapCommandSchema, {
-      command: {
-        case: 'clearPlayerMark',
-        value: create(CommandPlayerMarkClearSchema, {
-          playerId,
-        }),
-      },
-    }),
-  });
-}
-
-export function buildCommandPlayerMarkClearAll(): WebMapOutboundPacket {
-  return createWebMapEnvelope({
-    case: 'webMapCommand',
-    value: create(WebMapCommandSchema, {
-      command: {
-        case: 'clearAllPlayerMarks',
-        value: create(CommandPlayerMarkClearAllSchema, {}),
-      },
     }),
   });
 }

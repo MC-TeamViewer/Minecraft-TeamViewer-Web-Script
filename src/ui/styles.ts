@@ -221,7 +221,8 @@ export const UI_STYLE_TEXT = `
   /* compact spacing for small inputs when side-by-side */
   #nodemc-overlay-panel .n-row input[type="number"],
   #nodemc-overlay-panel .n-row input[type="text"],
-  #nodemc-overlay-panel .n-row select {
+  #nodemc-overlay-panel .n-row select,
+  #nodemc-overlay-panel .n-row textarea {
     padding: 6px 8px;
   }
   #nodemc-overlay-panel label {
@@ -232,7 +233,8 @@ export const UI_STYLE_TEXT = `
   }
   #nodemc-overlay-panel input[type="text"],
   #nodemc-overlay-panel input[type="number"],
-  #nodemc-overlay-panel select {
+  #nodemc-overlay-panel select,
+  #nodemc-overlay-panel textarea {
     width: 100%;
     box-sizing: border-box;
     border-radius: 9px;
@@ -250,7 +252,8 @@ export const UI_STYLE_TEXT = `
   }
   #nodemc-overlay-panel input[type="text"]:focus,
   #nodemc-overlay-panel input[type="number"]:focus,
-  #nodemc-overlay-panel select:focus {
+  #nodemc-overlay-panel select:focus,
+  #nodemc-overlay-panel textarea:focus {
     border-color: rgba(96, 165, 250, 0.9);
     box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
     background: rgba(255, 255, 255, 1);
@@ -262,6 +265,11 @@ export const UI_STYLE_TEXT = `
   #nodemc-overlay-panel input::placeholder {
     color: #64748b;
     -webkit-text-fill-color: #64748b;
+  }
+  #nodemc-overlay-panel textarea {
+    min-height: 104px;
+    resize: vertical;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
   #nodemc-overlay-panel option[value=""] {
     color: #64748b;
