@@ -6,9 +6,9 @@
   "packageManager": "pnpm@11.20.0",
   "scripts": {
     "proto:generate": "bash ./scripts/generate_proto_ts.sh",
-    "predev": "pnpm proto:generate",
+    "predev": "bash ./scripts/generate_proto_ts.sh",
     "dev": "vite",
-    "prebuild": "pnpm proto:generate",
+    "prebuild": "bash ./scripts/generate_proto_ts.sh",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run"

@@ -318,7 +318,7 @@ export function parseMcDisplayName(rawText: unknown) {
   }
 
   const plain = text.replace(/§[0-9a-fk-orA-FK-OR]/g, '').trim();
-  const teamMatch = plain.match(/\[[^]]+\]/);
+  const teamMatch = plain.match(/\[[^\]]+\]/);
   const teamText = teamMatch ? teamMatch[0] : '';
 
   return {

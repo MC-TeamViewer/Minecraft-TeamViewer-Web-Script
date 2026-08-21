@@ -18,12 +18,17 @@ import {
   normalizeRoomCode,
   normalizeTeam,
   normalizeWsUrl,
-  parseMcDisplayName,
   readNumber,
   sanitizeConfig,
   getPlayerDataNode,
 } from './utils/overlayUtils';
 import { normalizeDebugJsonValue, stringifyDebugJson } from './utils/debugJson';
+import {
+  createTabPlayerInfoFromNode,
+  createTabPlayerLabelCandidate,
+  selectTabPlayerLabel,
+  type TabPlayerInfo,
+} from './core/tabPlayerLabel';
 import {
   extractTownCandidates,
   normalizePlayerId,
@@ -81,19 +86,6 @@ import { createSettingsUi } from './ui/settingsUi';
   let cachedAutoTeamTagsKey = '';
   let cachedRawRelationProfile: unknown = Symbol('uninitialized_relation_profile');
   let cachedRelationProfile: ReturnType<typeof sanitizeRelationProfile> = null;
-
-  type TabPlayerInfo = {
-    name: string;
-    teamText: string;
-    teamColor: string | null;
-    autoName: string | null;
-    displayNameRaw: string;
-    prefixedName: string;
-    scoreboardTeamId: string;
-    scoreboardPrefix: string;
-    scoreboardSuffix: string;
-    matchedBy: 'uuid';
-  };
 
   type PlayerSelectorRow = {
     playerId: string;
@@ -332,82 +324,39 @@ import { createSettingsUi } from './ui/settingsUi';
     return getPlayerDataNode(players[String(playerId)]) || null;
   }
 
-  function createTabPlayerInfoFromNode(node: any): TabPlayerInfo | null {
-    if (!node || typeof node !== 'object') return null;
-    const playerId = String(node.uuid || node.id || '').trim();
-    if (!playerId) return null;
-
-    const prefixedName = String(node.scoreboardPrefix || node.prefixedName || '').trim();
-    const suffixName = String(node.scoreboardSuffix || '').trim();
-    const displayNameRaw = String(node.displayName || '').trim();
-    const name = String(node.name || '').trim();
-    const parsedDisplay = parseMcDisplayName(displayNameRaw || prefixedName);
-    const teamText = parsedDisplay.teamText || [prefixedName, suffixName].filter(Boolean).join('');
-    const formattedColor = Number(
-      node.formattedScoreboardPrefix?.spans?.[0]?.colorArgb
-      ?? node.formattedDisplayName?.spans?.[0]?.colorArgb,
-    );
-    const spanColor = Number.isFinite(formattedColor)
-      ? `#${(formattedColor & 0xffffff).toString(16).padStart(6, '0')}`
-      : null;
-
-    return {
-      name,
-      teamText,
-      teamColor: parsedDisplay.color || spanColor,
-      autoName: name || parsedDisplay.plain || prefixedName || null,
-      displayNameRaw,
-      prefixedName,
-      scoreboardTeamId: String(node.scoreboardTeamId || node.teamId || '').trim(),
-      scoreboardPrefix: String(node.scoreboardPrefix || '').trim(),
-      scoreboardSuffix: suffixName,
-      matchedBy: 'uuid',
-    };
-  }
-
-  function mergeTabPlayerInfo(previous: TabPlayerInfo, next: TabPlayerInfo): TabPlayerInfo {
-    return {
-      name: next.name || previous.name,
-      teamText: next.teamText || previous.teamText,
-      teamColor: next.teamColor || previous.teamColor,
-      autoName: next.autoName || previous.autoName,
-      displayNameRaw: next.displayNameRaw || previous.displayNameRaw,
-      prefixedName: next.prefixedName || previous.prefixedName,
-      scoreboardTeamId: next.scoreboardTeamId || previous.scoreboardTeamId,
-      scoreboardPrefix: next.scoreboardPrefix || previous.scoreboardPrefix,
-      scoreboardSuffix: next.scoreboardSuffix || previous.scoreboardSuffix,
-      matchedBy: 'uuid',
-    };
-  }
-
   function rebuildTabPlayerIndex() {
     tabPlayerIndexById.clear();
     tabOnlinePlayerIds.clear();
-    const history = latestSnapshot && typeof latestSnapshot === 'object' ? latestSnapshot.tabHistory : null;
-    if (history && typeof history === 'object') {
-      for (const entry of Object.values(history)) {
-        const node = entry && typeof entry === 'object' ? (entry as any).player : null;
-        const info = createTabPlayerInfoFromNode(node);
-        if (!info) continue;
-        const playerId = String(node.uuid || '').trim();
-        tabPlayerIndexById.set(playerId, info);
-      }
-    }
     const tabState = latestSnapshot && typeof latestSnapshot === 'object' ? latestSnapshot.tabState : null;
     const reports = tabState && typeof tabState.reports === 'object' ? tabState.reports : null;
-    if (!reports) return;
-
-    for (const report of Object.values(reports)) {
+    const liveCandidatesById = new Map<string, ReturnType<typeof createTabPlayerLabelCandidate>[]>();
+    for (const [sourceId, report] of Object.entries(reports || {})) {
       if (!report || typeof report !== 'object') continue;
-      const players = Array.isArray(report.players) ? report.players : [];
+      const players = Array.isArray((report as any).players) ? (report as any).players : [];
       for (const node of players) {
-        const nextInfo = createTabPlayerInfoFromNode(node);
-        if (!nextInfo) continue;
+        const info = createTabPlayerInfoFromNode(node);
+        if (!info) continue;
         const playerId = String(node.uuid || node.id || '').trim();
-        const previous = tabPlayerIndexById.get(playerId);
-        tabPlayerIndexById.set(playerId, previous ? mergeTabPlayerInfo(previous, nextInfo) : nextInfo);
+        const candidates = liveCandidatesById.get(playerId) || [];
+        candidates.push(createTabPlayerLabelCandidate(info, sourceId, (report as any).timestamp));
+        liveCandidatesById.set(playerId, candidates);
         tabOnlinePlayerIds.add(playerId);
       }
+    }
+
+    for (const [playerId, candidates] of liveCandidatesById) {
+      const info = selectTabPlayerLabel(candidates);
+      if (info) tabPlayerIndexById.set(playerId, info);
+    }
+
+    const history = latestSnapshot && typeof latestSnapshot === 'object' ? latestSnapshot.tabHistory : null;
+    if (!history || typeof history !== 'object') return;
+    for (const entry of Object.values(history)) {
+      const node = entry && typeof entry === 'object' ? (entry as any).player : null;
+      const info = createTabPlayerInfoFromNode(node);
+      if (!info) continue;
+      const playerId = String(node.uuid || '').trim();
+      if (!tabPlayerIndexById.has(playerId)) tabPlayerIndexById.set(playerId, info);
     }
   }
 
