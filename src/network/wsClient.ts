@@ -28,6 +28,7 @@ export type SnapshotScopeName =
   | 'battleChunks'
   | 'lastSeenPlayers'
   | 'playerMarks'
+  | 'tabHistory'
   | 'tabState'
   | 'connections';
 
@@ -45,6 +46,51 @@ export type SnapshotChangeSet = {
     mergeMs: number;
   };
 };
+
+export function mergeSnapshotChangeSets(
+  previous: SnapshotChangeSet | null,
+  incoming: SnapshotChangeSet,
+): SnapshotChangeSet {
+  if (!previous || incoming.kind === 'full') {
+    return incoming;
+  }
+  if (previous.kind === 'full') {
+    return {
+      ...previous,
+      hasWorldRenderImpact: previous.hasWorldRenderImpact || incoming.hasWorldRenderImpact,
+      perf: {
+        decodeMs: previous.perf.decodeMs + incoming.perf.decodeMs,
+        mergeMs: previous.perf.mergeMs + incoming.perf.mergeMs,
+      },
+    };
+  }
+
+  const dirtyScopes = createScopeFlags();
+  const upsertIds = createScopeIdBuckets();
+  const deleteIds = createScopeIdBuckets();
+  for (const scopeName of SNAPSHOT_SCOPE_NAMES) {
+    dirtyScopes[scopeName] = previous.dirtyScopes[scopeName] || incoming.dirtyScopes[scopeName];
+    const operations = new Map<string, 'upsert' | 'delete'>();
+    for (const id of previous.upsertIds[scopeName]) operations.set(String(id), 'upsert');
+    for (const id of previous.deleteIds[scopeName]) operations.set(String(id), 'delete');
+    for (const id of incoming.upsertIds[scopeName]) operations.set(String(id), 'upsert');
+    for (const id of incoming.deleteIds[scopeName]) operations.set(String(id), 'delete');
+    for (const [id, operation] of operations) {
+      (operation === 'upsert' ? upsertIds : deleteIds)[scopeName].push(id);
+    }
+  }
+  return {
+    kind: 'patch',
+    dirtyScopes,
+    upsertIds,
+    deleteIds,
+    hasWorldRenderImpact: previous.hasWorldRenderImpact || incoming.hasWorldRenderImpact,
+    perf: {
+      decodeMs: previous.perf.decodeMs + incoming.perf.decodeMs,
+      mergeMs: previous.perf.mergeMs + incoming.perf.mergeMs,
+    },
+  };
+}
 
 type ScopeDebugCounts = {
   players: number;
@@ -104,6 +150,25 @@ type WsDebugState = {
 const DEBUG_HISTORY_LIMIT = 30;
 const BATTLE_CHUNK_META_REFRESH_MS = 5_000;
 const BATTLE_CHUNK_META_MAX_ITEMS = 256;
+const SNAPSHOT_SCOPE_NAMES: SnapshotScopeName[] = [
+  'players',
+  'entities',
+  'waypoints',
+  'battleChunks',
+  'lastSeenPlayers',
+  'playerMarks',
+  'tabHistory',
+  'tabState',
+  'connections',
+];
+
+function createScopeFlags(): SnapshotScopeFlags {
+  return Object.fromEntries(SNAPSHOT_SCOPE_NAMES.map((scopeName) => [scopeName, false])) as SnapshotScopeFlags;
+}
+
+function createScopeIdBuckets(): SnapshotScopeIdBuckets {
+  return Object.fromEntries(SNAPSHOT_SCOPE_NAMES.map((scopeName) => [scopeName, []])) as SnapshotScopeIdBuckets;
+}
 
 type WsClientDeps = {
   getConfig: () => Record<string, any>;
@@ -146,18 +211,37 @@ export function createWebMapWsClient(deps: WsClientDeps) {
   let lastWebMapMessageAt = 0;
   let serverProtocolVersion: string | null = null;
   let latestSnapshot: Snapshot = createEmptyWebMapSnapshot();
+  let pendingSnapshotChangeSet: SnapshotChangeSet | null = null;
+  let snapshotNotificationFrame: number | ReturnType<typeof setTimeout> | null = null;
+  let snapshotNotificationUsesRaf = false;
   let latestBattleChunkMeta: Record<string, any> = {};
   let tabHistoryEntries: Record<string, any> = {};
   let tabHistoryHead: { revision: bigint; digestSha256: Uint8Array } | null = null;
   let tabHistoryRequestSequence = 0;
-  const tabHistorySyncs = new Map<string, {
+  let activeTabHistorySync: null | {
+    requestId: string;
+    requestedMode: 'full' | 'delta';
     full: boolean;
-    revision: bigint;
-    digestSha256: Uint8Array;
+    revision: bigint | null;
+    digestSha256: Uint8Array | null;
+    chunkCount: number;
+    receivedChunks: Set<number>;
     upsert: Record<string, any>;
     deleteUuids: Set<string>;
-  }>();
+  } = null;
+  let pendingTabHistoryDigest: { revision: bigint; digestSha256: Uint8Array } | null = null;
+  let failedTabHistoryHeadKey = '';
+  let tabHistoryMaxChunkEntries = 256;
+  let tabHistoryMaxLookupSelectors = 128;
   const tabHistoryRequestedUuids = new Set<string>();
+  const tabHistoryLookupQueue: Array<Array<{ uuid?: string; name?: string }>> = [];
+  let activeTabHistoryLookup: null | {
+    requestId: string;
+    selectors: Array<{ uuid?: string; name?: string }>;
+    chunkCount: number;
+    receivedChunks: Set<number>;
+    entries: Record<string, any>;
+  } = null;
   let battleChunkMetaTimer: ReturnType<typeof setTimeout> | null = null;
   let debugState: WsDebugState = {
     history: [],
@@ -174,6 +258,45 @@ export function createWebMapWsClient(deps: WsClientDeps) {
 
   function isDebugEnabled() {
     return Boolean(deps.isDebugEnabled?.());
+  }
+
+  function flushSnapshotNotification() {
+    snapshotNotificationFrame = null;
+    snapshotNotificationUsesRaf = false;
+    const changeSet = pendingSnapshotChangeSet;
+    pendingSnapshotChangeSet = null;
+    if (!changeSet) return;
+    try {
+      deps.onSnapshotChanged(latestSnapshot, changeSet);
+      requestOnDemandHistory();
+    } catch (error) {
+      recordRuntimeError('notify_snapshot_changed', error);
+      emitStatus();
+    }
+  }
+
+  function enqueueSnapshotChanged(changeSet: SnapshotChangeSet) {
+    pendingSnapshotChangeSet = mergeSnapshotChangeSets(pendingSnapshotChangeSet, changeSet);
+    if (snapshotNotificationFrame !== null) return;
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      snapshotNotificationUsesRaf = true;
+      snapshotNotificationFrame = globalThis.requestAnimationFrame(() => flushSnapshotNotification());
+      return;
+    }
+    snapshotNotificationFrame = setTimeout(flushSnapshotNotification, 16);
+  }
+
+  function cancelSnapshotNotification() {
+    if (snapshotNotificationFrame !== null) {
+      if (snapshotNotificationUsesRaf && typeof globalThis.cancelAnimationFrame === 'function') {
+        globalThis.cancelAnimationFrame(Number(snapshotNotificationFrame));
+      } else {
+        clearTimeout(snapshotNotificationFrame as ReturnType<typeof setTimeout>);
+      }
+    }
+    snapshotNotificationFrame = null;
+    snapshotNotificationUsesRaf = false;
+    pendingSnapshotChangeSet = null;
   }
 
   function bytesEqual(left: Uint8Array | undefined, right: Uint8Array | undefined) {
@@ -270,14 +393,25 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     target[playerId] = entry;
   }
 
-  function publishTabHistory(changedIds: string[]) {
-    latestSnapshot.tabHistory = { ...tabHistoryEntries };
+  function sameTabHistoryEntry(left: any, right: any) {
+    return left === right || (
+      left?.revision === right?.revision
+      && bytesEqual(left?.etagSha256, right?.etagSha256)
+    );
+  }
+
+  function publishTabHistory(upsertedIds: string[], deletedIds: string[] = []) {
+    const uniqueUpserts = Array.from(new Set(upsertedIds.map((item) => String(item).toLowerCase()).filter(Boolean)));
+    const uniqueDeletes = Array.from(new Set(deletedIds.map((item) => String(item).toLowerCase()).filter(Boolean)));
+    if (!uniqueUpserts.length && !uniqueDeletes.length) return;
+    latestSnapshot.tabHistory = tabHistoryEntries;
     const dirtyScopes = createEmptyScopeFlags();
     const upsertIds = createEmptyScopeIdBuckets();
     const deleteIds = createEmptyScopeIdBuckets();
-    dirtyScopes.tabState = true;
-    upsertIds.tabState = changedIds;
-    deps.onSnapshotChanged(latestSnapshot, {
+    dirtyScopes.tabHistory = true;
+    upsertIds.tabHistory = uniqueUpserts;
+    deleteIds.tabHistory = uniqueDeletes;
+    enqueueSnapshotChanged({
       kind: 'patch',
       dirtyScopes,
       upsertIds,
@@ -288,15 +422,118 @@ export function createWebMapWsClient(deps: WsClientDeps) {
   }
 
   function sendTabHistorySync(mode: 'full' | 'delta') {
-    if (!webMapWs || webMapWs.readyState !== WebSocket.OPEN) return false;
+    if (!webMapWs || webMapWs.readyState !== WebSocket.OPEN || activeTabHistorySync) return false;
     const requestId = `web-sync-${++tabHistoryRequestSequence}`;
-    webMapWs.send(messageCodec.encode(buildTabHistorySyncRequest({
+    activeTabHistorySync = {
       requestId,
-      mode,
-      baseRevision: mode === 'delta' ? tabHistoryHead?.revision : undefined,
-      baseDigestSha256: mode === 'delta' ? tabHistoryHead?.digestSha256 : undefined,
-      maxChunkEntries: 256,
-    })));
+      requestedMode: mode,
+      full: mode === 'full',
+      revision: null,
+      digestSha256: null,
+      chunkCount: 0,
+      receivedChunks: new Set<number>(),
+      upsert: {},
+      deleteUuids: new Set<string>(),
+    };
+    try {
+      webMapWs.send(messageCodec.encode(buildTabHistorySyncRequest({
+        requestId,
+        mode,
+        baseRevision: mode === 'delta' ? tabHistoryHead?.revision : undefined,
+        baseDigestSha256: mode === 'delta' ? tabHistoryHead?.digestSha256 : undefined,
+        maxChunkEntries: tabHistoryMaxChunkEntries,
+      })));
+      return true;
+    } catch (error) {
+      activeTabHistorySync = null;
+      recordRuntimeError('send_tab_history_sync', error);
+      return false;
+    }
+  }
+
+  function tabHistoryHeadKey(head: { revision: bigint; digestSha256: Uint8Array } | null | undefined) {
+    if (!head) return '';
+    return `${head.revision}:${Array.from(head.digestSha256 || []).join(',')}`;
+  }
+
+  function rememberTabHistoryDigest(head: any) {
+    if (!head || typeof head.revision !== 'bigint' || !(head.digestSha256 instanceof Uint8Array)) return;
+    if (tabHistoryHead && head.revision < tabHistoryHead.revision) return;
+    if (!pendingTabHistoryDigest
+        || head.revision > pendingTabHistoryDigest.revision
+        || (head.revision === pendingTabHistoryDigest.revision
+          && !bytesEqual(head.digestSha256, pendingTabHistoryDigest.digestSha256))) {
+      pendingTabHistoryDigest = { revision: head.revision, digestSha256: head.digestSha256 };
+    }
+  }
+
+  function kickTabHistorySync() {
+    if (activeTabHistorySync || String(deps.getConfig().TAB_HISTORY_SYNC_MODE || 'full') !== 'full') return;
+    const target = pendingTabHistoryDigest;
+    if (!target) return;
+    if (target && tabHistoryHead
+        && target.revision === tabHistoryHead.revision
+        && bytesEqual(target.digestSha256, tabHistoryHead.digestSha256)) {
+      pendingTabHistoryDigest = null;
+      return;
+    }
+    if (target && failedTabHistoryHeadKey === tabHistoryHeadKey(target)) return;
+    sendTabHistorySync(tabHistoryHead ? 'delta' : 'full');
+  }
+
+  function failActiveTabHistorySync(stage: string, error: unknown) {
+    const failed = activeTabHistorySync;
+    activeTabHistorySync = null;
+    if (failed?.requestedMode === 'delta') {
+      sendTabHistorySync('full');
+      return;
+    }
+    const failedHead = failed && failed.revision !== null && failed.digestSha256
+      ? { revision: failed.revision, digestSha256: failed.digestSha256 }
+      : pendingTabHistoryDigest;
+    failedTabHistoryHeadKey = tabHistoryHeadKey(failedHead);
+    recordRuntimeError(stage, error);
+  }
+
+  function releaseLookupForRetry(lookup: NonNullable<typeof activeTabHistoryLookup>) {
+    for (const selector of lookup.selectors) {
+      if (selector.uuid) tabHistoryRequestedUuids.delete(String(selector.uuid).toLowerCase());
+    }
+  }
+
+  function kickTabHistoryLookup() {
+    if (activeTabHistoryLookup || !webMapWs || webMapWs.readyState !== WebSocket.OPEN || !wsConnected) return;
+    const selectors = tabHistoryLookupQueue.shift();
+    if (!selectors?.length) return;
+    const requestId = `web-lookup-${++tabHistoryRequestSequence}`;
+    activeTabHistoryLookup = {
+      requestId,
+      selectors,
+      chunkCount: 0,
+      receivedChunks: new Set<number>(),
+      entries: {},
+    };
+    try {
+      webMapWs.send(messageCodec.encode(buildTabHistoryLookupRequest(
+        requestId,
+        selectors,
+        tabHistoryMaxChunkEntries,
+      )));
+    } catch (error) {
+      const failed = activeTabHistoryLookup;
+      activeTabHistoryLookup = null;
+      if (failed) releaseLookupForRetry(failed);
+      recordRuntimeError('send_tab_history_lookup', error);
+    }
+  }
+
+  function queueTabHistoryLookup(selectors: Array<{ uuid?: string; name?: string }>) {
+    const valid = selectors.filter((item) => item?.uuid || item?.name);
+    if (!valid.length) return false;
+    for (let offset = 0; offset < valid.length; offset += tabHistoryMaxLookupSelectors) {
+      tabHistoryLookupQueue.push(valid.slice(offset, offset + tabHistoryMaxLookupSelectors));
+    }
+    kickTabHistoryLookup();
     return true;
   }
 
@@ -304,93 +541,117 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     if (payload.type === 'tab_history_digest') {
       const head = payload.head;
       if (!head || String(deps.getConfig().TAB_HISTORY_SYNC_MODE || 'full') !== 'full') return;
-      if (!tabHistoryHead || head.revision !== tabHistoryHead.revision
-          || !bytesEqual(head.digestSha256, tabHistoryHead.digestSha256)) {
-        sendTabHistorySync(tabHistoryHead ? 'delta' : 'full');
-      }
+      rememberTabHistoryDigest(head);
+      kickTabHistorySync();
       return;
     }
 
     if (payload.type === 'tab_history_lookup_chunk') {
-      if (payload.errorCode) return;
-      const changed: string[] = [];
+      const requestId = String(payload.requestId || '');
+      const staged = activeTabHistoryLookup;
+      if (!staged || requestId !== staged.requestId) return;
+      if (payload.errorCode) {
+        activeTabHistoryLookup = null;
+        releaseLookupForRetry(staged);
+        kickTabHistoryLookup();
+        return;
+      }
+      staged.chunkCount = Math.max(staged.chunkCount, Number(payload.chunkCount || 0));
+      staged.receivedChunks.add(Number(payload.chunkIndex || 0));
       for (const result of Array.isArray(payload.results) ? payload.results : []) {
         for (const entry of Array.isArray(result?.entries) ? result.entries : []) {
-          const playerId = String(entry?.player?.uuid || '').trim().toLowerCase();
-          cacheTabHistoryEntry(tabHistoryEntries, entry);
-          if (playerId) changed.push(playerId);
+          cacheTabHistoryEntry(staged.entries, entry);
         }
       }
-      if (changed.length) publishTabHistory(changed);
+      if (!payload.finalChunk) return;
+      if (staged.chunkCount > 0 && staged.receivedChunks.size < staged.chunkCount) {
+        activeTabHistoryLookup = null;
+        releaseLookupForRetry(staged);
+        recordRuntimeError('tab_history_lookup_incomplete', new Error('missing_lookup_chunk'));
+        kickTabHistoryLookup();
+        return;
+      }
+      const changed: string[] = [];
+      for (const [playerId, entry] of Object.entries(staged.entries)) {
+        if (!sameTabHistoryEntry(tabHistoryEntries[playerId], entry)) {
+          tabHistoryEntries[playerId] = entry;
+          changed.push(playerId);
+        }
+      }
+      activeTabHistoryLookup = null;
+      publishTabHistory(changed);
+      kickTabHistoryLookup();
       return;
     }
 
-    if (payload.type !== 'tab_history_sync_chunk' || payload.errorCode) return;
+    if (payload.type !== 'tab_history_sync_chunk') return;
     const requestId = String(payload.requestId || '');
     const head = payload.head;
-    if (!requestId || !head) return;
-    const full = Number(payload.mode) === 1;
-    let staged = tabHistorySyncs.get(requestId);
-    if (!staged) {
-      staged = {
-        full,
-        revision: head.revision,
-        digestSha256: head.digestSha256,
-        upsert: {},
-        deleteUuids: new Set<string>(),
-      };
-      tabHistorySyncs.set(requestId, staged);
-    }
-    if (staged.full !== full || staged.revision !== head.revision
-        || !bytesEqual(staged.digestSha256, head.digestSha256)) {
-      tabHistorySyncs.delete(requestId);
-      sendTabHistorySync('full');
+    const staged = activeTabHistorySync;
+    if (!staged || requestId !== staged.requestId) return;
+    if (payload.errorCode || !head) {
+      failActiveTabHistorySync('tab_history_sync_error', new Error(String(payload.errorDetail || payload.errorCode || 'invalid_sync_chunk')));
       return;
     }
+    const full = Number(payload.mode) === 1;
+    if (staged.revision === null) {
+      staged.full = full;
+      staged.revision = head.revision;
+      staged.digestSha256 = head.digestSha256;
+      staged.chunkCount = Number(payload.chunkCount || 0);
+    }
+    if (staged.full !== full || staged.revision !== head.revision
+        || !bytesEqual(staged.digestSha256 || undefined, head.digestSha256)) {
+      failActiveTabHistorySync('tab_history_sync_inconsistent', new Error('inconsistent_sync_head'));
+      return;
+    }
+    staged.chunkCount = Math.max(staged.chunkCount, Number(payload.chunkCount || 0));
+    staged.receivedChunks.add(Number(payload.chunkIndex || 0));
     for (const entry of Array.isArray(payload.upsert) ? payload.upsert : []) cacheTabHistoryEntry(staged.upsert, entry);
     for (const playerId of Array.isArray(payload.deleteUuids) ? payload.deleteUuids : []) {
       staged.deleteUuids.add(String(playerId).toLowerCase());
     }
     if (!payload.finalChunk) return;
-
-    tabHistorySyncs.delete(requestId);
+    if (staged.chunkCount > 0 && staged.receivedChunks.size < staged.chunkCount) {
+      failActiveTabHistorySync('tab_history_sync_incomplete', new Error('missing_sync_chunk'));
+      return;
+    }
     const candidate = full ? {} : { ...tabHistoryEntries };
     Object.assign(candidate, staged.upsert);
     staged.deleteUuids.forEach((playerId) => delete candidate[playerId]);
     const computed = await computeTabHistoryDigest(candidate);
-    if (!bytesEqual(computed, staged.digestSha256)) {
-      sendTabHistorySync('full');
+    if (activeTabHistorySync !== staged) return;
+    if (!bytesEqual(computed, staged.digestSha256 || undefined)) {
+      failActiveTabHistorySync('tab_history_digest_mismatch', new Error('tab_history_digest_mismatch'));
       return;
     }
+    if (tabHistoryHead && staged.revision !== null && staged.revision < tabHistoryHead.revision) {
+      activeTabHistorySync = null;
+      kickTabHistorySync();
+      return;
+    }
+    const upsertedIds = Object.keys(candidate).filter((playerId) => !sameTabHistoryEntry(tabHistoryEntries[playerId], candidate[playerId]));
+    const deletedIds = full
+      ? Object.keys(tabHistoryEntries).filter((playerId) => !Object.prototype.hasOwnProperty.call(candidate, playerId))
+      : Array.from(staged.deleteUuids).filter((playerId) => Object.prototype.hasOwnProperty.call(tabHistoryEntries, playerId));
     tabHistoryEntries = candidate;
-    tabHistoryHead = { revision: staged.revision, digestSha256: staged.digestSha256 };
-    publishTabHistory([...Object.keys(staged.upsert), ...staged.deleteUuids]);
+    latestSnapshot.tabHistory = tabHistoryEntries;
+    tabHistoryHead = { revision: staged.revision!, digestSha256: staged.digestSha256! };
+    activeTabHistorySync = null;
+    failedTabHistoryHeadKey = '';
+    if (pendingTabHistoryDigest && pendingTabHistoryDigest.revision <= tabHistoryHead.revision) {
+      pendingTabHistoryDigest = null;
+    }
+    publishTabHistory(upsertedIds, deletedIds);
+    kickTabHistorySync();
   }
 
   function createEmptyScopeFlags(): SnapshotScopeFlags {
-    return {
-      players: false,
-      entities: false,
-      waypoints: false,
-      battleChunks: false,
-      lastSeenPlayers: false,
-      playerMarks: false,
-      tabState: false,
-      connections: false,
-    };
+    return createScopeFlags();
   }
 
   function createEmptyScopeIdBuckets(): SnapshotScopeIdBuckets {
-    return {
-      players: [],
-      entities: [],
-      waypoints: [],
-      battleChunks: [],
-      lastSeenPlayers: [],
-      playerMarks: [],
-      tabState: [],
-      connections: [],
-    };
+    return createScopeIdBuckets();
   }
 
   function hasObjectKeys(value: unknown) {
@@ -422,6 +683,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       'battleChunks',
       'lastSeenPlayers',
       'playerMarks',
+      'tabHistory',
     ];
 
     for (const scopeName of scopedMaps) {
@@ -458,7 +720,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     const upsertIds = createEmptyScopeIdBuckets();
     const deleteIds = createEmptyScopeIdBuckets();
 
-    const scopedMaps: Array<Exclude<SnapshotScopeName, 'tabState' | 'connections'>> = [
+    const scopedMaps: Array<Exclude<SnapshotScopeName, 'tabHistory' | 'tabState' | 'connections'>> = [
       'players',
       'entities',
       'waypoints',
@@ -764,7 +1026,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
         lastSeenPlayers: (message.lastSeenPlayers && typeof message.lastSeenPlayers === 'object') ? message.lastSeenPlayers : {},
         playerMarks: (message.playerMarks && typeof message.playerMarks === 'object') ? message.playerMarks : {},
         tabState: (message.tabState && typeof message.tabState === 'object') ? message.tabState : { enabled: false, reports: {}, groups: [] },
-        tabHistory: { ...tabHistoryEntries },
+        tabHistory: tabHistoryEntries,
         connections: Array.isArray(message.connections) ? message.connections : [],
         connections_count: Number.isFinite(message.connections_count) ? message.connections_count : 0,
         server_time: message.server_time,
@@ -865,7 +1127,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     const base = currentTabState && typeof currentTabState === 'object'
       ? currentTabState
       : { enabled: false, reports: {}, groups: [] };
-    const nextReports = { ...(base.reports && typeof base.reports === 'object' ? base.reports : {}) };
+    const nextReports = base.reports && typeof base.reports === 'object' ? base.reports : {};
 
     if (patch.upsertReports && typeof patch.upsertReports === 'object') {
       for (const [sourceId, report] of Object.entries(patch.upsertReports)) {
@@ -931,11 +1193,14 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     latestSnapshot = createEmptyWebMapSnapshot();
     tabHistoryEntries = {};
     tabHistoryHead = null;
-    tabHistorySyncs.clear();
+    activeTabHistorySync = null;
+    pendingTabHistoryDigest = null;
+    failedTabHistoryHeadKey = '';
+    activeTabHistoryLookup = null;
+    tabHistoryLookupQueue.length = 0;
     tabHistoryRequestedUuids.clear();
-    try {
-      deps.onSnapshotChanged(latestSnapshot, buildFullSnapshotChangeSet(latestSnapshot, 0));
-    } catch (_) {}
+    cancelSnapshotNotification();
+    if (!pageUnloading) enqueueSnapshotChanged(buildFullSnapshotChangeSet(latestSnapshot, 0));
   }
 
   function prepareForPageUnload() {
@@ -1116,6 +1381,14 @@ export function createWebMapWsClient(deps: WsClientDeps) {
           wsConnected = true;
           lastErrorText = null;
           const historyCapabilities = handshakePayload.tabHistory as Record<string, unknown> | undefined;
+          const advertisedChunkEntries = Number(historyCapabilities?.maxChunkEntries || historyCapabilities?.defaultChunkEntries || 256);
+          const advertisedLookupSelectors = Number(historyCapabilities?.maxLookupSelectors || 128);
+          tabHistoryMaxChunkEntries = Number.isFinite(advertisedChunkEntries)
+            ? Math.max(1, Math.min(256, Math.trunc(advertisedChunkEntries)))
+            : 256;
+          tabHistoryMaxLookupSelectors = Number.isFinite(advertisedLookupSelectors)
+            ? Math.max(1, Math.trunc(advertisedLookupSelectors))
+            : 128;
           const historyMode = String(config.TAB_HISTORY_SYNC_MODE || 'full');
           if (historyCapabilities?.supported === true && historyMode === 'full') {
             ws.send(messageCodec.encode(buildTabHistorySubscribe(true, tabHistoryHead || undefined)));
@@ -1130,7 +1403,6 @@ export function createWebMapWsClient(deps: WsClientDeps) {
             || payload?.type === 'tab_history_sync_chunk'
             || payload?.type === 'tab_history_lookup_chunk') {
           await applyTabHistoryMessage(payload as Record<string, any>);
-          lastErrorText = null;
           emitStatus();
           return;
         }
@@ -1147,8 +1419,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
               },
             };
           }
-          deps.onSnapshotChanged(latestSnapshot, changeSet);
-          requestOnDemandHistory();
+          enqueueSnapshotChanged(changeSet);
         }
         lastErrorText = null;
         emitStatus();
@@ -1184,11 +1455,13 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       latestSnapshot = createEmptyWebMapSnapshot();
       tabHistoryEntries = {};
       tabHistoryHead = null;
-      tabHistorySyncs.clear();
+      activeTabHistorySync = null;
+      pendingTabHistoryDigest = null;
+      failedTabHistoryHeadKey = '';
+      activeTabHistoryLookup = null;
+      tabHistoryLookupQueue.length = 0;
       tabHistoryRequestedUuids.clear();
-      try {
-        deps.onSnapshotChanged(latestSnapshot, buildFullSnapshotChangeSet(latestSnapshot, 0));
-      } catch (_) {}
+      enqueueSnapshotChanged(buildFullSnapshotChangeSet(latestSnapshot, 0));
       recordCloseEvent(event);
       if (!manualWsClose && !pageUnloading && !reconnectSuppressedByVersionIncompatibility) {
         scheduleReconnect();
@@ -1210,13 +1483,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
 
   function requestTabHistory(selectors: Array<{ uuid?: string; name?: string }>) {
     if (!webMapWs || webMapWs.readyState !== WebSocket.OPEN || !wsConnected) return false;
-    const valid = (Array.isArray(selectors) ? selectors : []).filter((item) => item?.uuid || item?.name);
-    if (!valid.length) return false;
-    webMapWs.send(messageCodec.encode(buildTabHistoryLookupRequest(
-      `web-lookup-${++tabHistoryRequestSequence}`,
-      valid,
-    )));
-    return true;
+    return queueTabHistoryLookup(Array.isArray(selectors) ? selectors : []);
   }
 
   function requestOnDemandHistory() {
@@ -1224,11 +1491,8 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     const missing = Object.keys(latestSnapshot.lastSeenPlayers || {})
       .map((playerId) => playerId.toLowerCase())
       .filter((playerId) => !tabHistoryEntries[playerId] && !tabHistoryRequestedUuids.has(playerId));
-    for (let offset = 0; offset < missing.length; offset += 128) {
-      const batch = missing.slice(offset, offset + 128);
-      batch.forEach((playerId) => tabHistoryRequestedUuids.add(playerId));
-      requestTabHistory(batch.map((uuid) => ({ uuid })));
-    }
+    missing.forEach((playerId) => tabHistoryRequestedUuids.add(playerId));
+    requestTabHistory(missing.map((uuid) => ({ uuid })));
   }
 
   function getBattleChunkMeta(chunkId: string) {

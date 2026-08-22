@@ -6,7 +6,7 @@ import {
   parseMcDisplayName,
   readNumber,
 } from '../utils/overlayUtils';
-import type { SnapshotChangeSet } from '../network/wsClient';
+import { mergeSnapshotChangeSets, type SnapshotChangeSet } from '../network/wsClient';
 
 function escapeHtml(raw: unknown) {
   return String(raw || '').replace(/[&<>"']/g, (ch) => ({
@@ -124,10 +124,16 @@ export function createMapProjection(deps: MapProjectionDeps) {
   let leafletRef: any = null;
   let capturedMap: any = null;
   let lastGlobalMapScanAt = 0;
-  let latestSnapshotForReplay: { snapshot: any; changeSet: SnapshotChangeSet | null } | null = null;
+  type SnapshotReplayRequest = {
+    snapshot: any;
+    changeSet: SnapshotChangeSet | null;
+    affectedTabPlayerIds: Set<string>;
+  };
+  let latestSnapshotForReplay: SnapshotReplayRequest | null = null;
+  let latestSnapshotForViewport: any = null;
   let pendingSnapshotReplayTimer: ReturnType<typeof setTimeout> | null = null;
   let mapInteractionPaused = false;
-  let pendingInteractionReplay: { snapshot: any; changeSet: SnapshotChangeSet | null } | null = null;
+  let pendingInteractionReplay: SnapshotReplayRequest | null = null;
   let interactionReplayDroppedCount = 0;
   let lastApplyDurationMs = 0;
   let lastApplyMode: 'full' | 'patch' | 'idle' = 'idle';
@@ -145,6 +151,15 @@ export function createMapProjection(deps: MapProjectionDeps) {
   const lastSeenMarkersById = new Map<string, any>();
   const lastSeenGeometryMemoById = new Map<string, string>();
   const lastSeenRenderMemoById = new Map<string, string>();
+  const lastSeenContentMemoById = new Map<string, { key: string; html: string; tooltip: string }>();
+  const onlineIdentitiesByPlayerKey = new Map<string, Set<string>>();
+  const onlineIdentityRefCount = new Map<string, number>();
+  const playerKeysByIdentity = new Map<string, Set<string>>();
+  const lastSeenIdentityByKey = new Map<string, string>();
+  const lastSeenKeyByIdentity = new Map<string, string>();
+  let lastSeenViewportFrame: number | ReturnType<typeof setTimeout> | null = null;
+  let lastSeenViewportUsesRaf = false;
+  let cachedReporterIdentities: ReporterIdentitySet = { ids: new Set<string>(), names: new Set<string>() };
   const waypointsById = new Map<string, any>();
   const waypointGeometryMemoById = new Map<string, string>();
   const waypointRenderMemoById = new Map<string, string>();
@@ -219,7 +234,9 @@ export function createMapProjection(deps: MapProjectionDeps) {
     pendingSnapshotReplayTimer = setTimeout(() => {
       pendingSnapshotReplayTimer = null;
       if (!latestSnapshotForReplay) return;
-      applySnapshotUpdate(latestSnapshotForReplay.snapshot, latestSnapshotForReplay.changeSet);
+      const replay = latestSnapshotForReplay;
+      latestSnapshotForReplay = null;
+      applySnapshotUpdate(replay.snapshot, replay.changeSet, replay.affectedTabPlayerIds);
     }, 0);
   }
 
@@ -236,17 +253,33 @@ export function createMapProjection(deps: MapProjectionDeps) {
     } catch (_) {}
   }
 
-  function rememberPendingReplay(snapshot: any, changeSet: SnapshotChangeSet | null) {
+  function mergeReplayRequests(previous: SnapshotReplayRequest | null, incoming: SnapshotReplayRequest) {
+    if (!previous) return incoming;
+    return {
+      snapshot: incoming.snapshot,
+      changeSet: incoming.changeSet
+        ? mergeSnapshotChangeSets(previous.changeSet, incoming.changeSet)
+        : null,
+      affectedTabPlayerIds: new Set([
+        ...previous.affectedTabPlayerIds,
+        ...incoming.affectedTabPlayerIds,
+      ]),
+    };
+  }
+
+  function rememberPendingReplay(
+    snapshot: any,
+    changeSet: SnapshotChangeSet | null,
+    affectedTabPlayerIds: Iterable<string> = [],
+  ) {
     if (!snapshot) return;
-    if (mapInteractionPaused && pendingInteractionReplay) {
-      interactionReplayDroppedCount += 1;
-    }
-    const replayRequest = { snapshot, changeSet };
-    latestSnapshotForReplay = replayRequest;
+    const replayRequest = { snapshot, changeSet, affectedTabPlayerIds: new Set(affectedTabPlayerIds) };
     if (mapInteractionPaused) {
-      pendingInteractionReplay = replayRequest;
+      pendingInteractionReplay = mergeReplayRequests(pendingInteractionReplay, replayRequest);
+      latestSnapshotForReplay = pendingInteractionReplay;
       return;
     }
+    latestSnapshotForReplay = mergeReplayRequests(latestSnapshotForReplay, replayRequest);
     pendingInteractionReplay = null;
   }
 
@@ -266,6 +299,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
         pendingInteractionReplay = null;
       }
       scheduleSnapshotReplay();
+      scheduleLastSeenViewportRefresh();
       emitDebugStateChanged();
     };
 
@@ -1891,6 +1925,11 @@ export function createMapProjection(deps: MapProjectionDeps) {
     lastSeenRenderMemoById.delete(playerId);
   }
 
+  function forgetLastSeenMarker(playerId: string) {
+    removeLastSeenMarker(playerId);
+    lastSeenContentMemoById.delete(playerId);
+  }
+
   function clearLastSeenMarkers() {
     for (const playerId of Array.from(lastSeenMarkersById.keys())) {
       removeLastSeenMarker(playerId);
@@ -1899,14 +1938,39 @@ export function createMapProjection(deps: MapProjectionDeps) {
 
   function upsertLastSeenMarker(map: any, playerId: string, data: any) {
     const latLng = worldToLatLng(map, data.x, data.z);
-    const { html, tooltip } = buildLastSeenMarkerContent({
-      playerId,
-      data,
-      tabInfo: data.tabInfo || null,
-      relation: data.relation || null,
-      config: CONFIG,
-      getConfiguredTeamColor: deps.getConfiguredTeamColor,
-    });
+    const contentKey = String(JSON.stringify([
+      data.playerName,
+      data.playerUUID,
+      data.x,
+      data.y,
+      data.z,
+      data.lastSeenAtUtcMs,
+      data.positionObservedAtUtcMs,
+      data.offlineDetectedAtUtcMs,
+      data.tabInfo?.name,
+      data.tabInfo?.autoName,
+      data.tabInfo?.teamText,
+      data.tabInfo?.teamColor,
+      data.relation?.team,
+      data.relation?.color,
+      data.relation?.label,
+      CONFIG.SHOW_LABEL_TEAM_INFO,
+      CONFIG.SHOW_LABEL_TOWN_INFO,
+    ], (_, value) => typeof value === 'bigint' ? value.toString() : value));
+    let content = lastSeenContentMemoById.get(playerId);
+    if (!content || content.key !== contentKey) {
+      const built = buildLastSeenMarkerContent({
+        playerId,
+        data,
+        tabInfo: data.tabInfo || null,
+        relation: data.relation || null,
+        config: CONFIG,
+        getConfiguredTeamColor: deps.getConfiguredTeamColor,
+      });
+      content = { key: contentKey, ...built };
+      lastSeenContentMemoById.set(playerId, content);
+    }
+    const { html, tooltip } = content;
     const geometryMemo = buildLatLngMemo(latLng);
     const visualMemo = buildMarkerVisualMemo(500, html + tooltip);
     const existing = lastSeenMarkersById.get(playerId);
@@ -1941,46 +2005,149 @@ export function createMapProjection(deps: MapProjectionDeps) {
     lastSeenRenderMemoById.set(playerId, visualMemo);
   }
 
-  function rebuildLastSeenMarkers(map: any, snapshot: any, wantedDim: string) {
+  function removeOnlinePlayerIdentityIndex(playerKey: string) {
+    const identities = onlineIdentitiesByPlayerKey.get(playerKey);
+    if (!identities) return new Set<string>();
+    onlineIdentitiesByPlayerKey.delete(playerKey);
+    for (const identity of identities) {
+      const count = (onlineIdentityRefCount.get(identity) || 1) - 1;
+      if (count > 0) onlineIdentityRefCount.set(identity, count);
+      else onlineIdentityRefCount.delete(identity);
+      const keys = playerKeysByIdentity.get(identity);
+      keys?.delete(playerKey);
+      if (keys?.size === 0) playerKeysByIdentity.delete(identity);
+    }
+    return identities;
+  }
+
+  function upsertOnlinePlayerIdentityIndex(snapshot: any, playerKey: string) {
+    const affected = removeOnlinePlayerIdentityIndex(playerKey);
+    const rawNode = snapshot?.players?.[playerKey];
+    const data = getPlayerDataNode(rawNode);
+    if (!data) return affected;
+    const identities = new Set([
+      normalizedIdentity(playerKey),
+      normalizedIdentity(data.playerUUID || data.uuid || data.id),
+    ].filter(Boolean));
+    onlineIdentitiesByPlayerKey.set(playerKey, identities);
+    for (const identity of identities) {
+      affected.add(identity);
+      onlineIdentityRefCount.set(identity, (onlineIdentityRefCount.get(identity) || 0) + 1);
+      const keys = playerKeysByIdentity.get(identity) || new Set<string>();
+      keys.add(playerKey);
+      playerKeysByIdentity.set(identity, keys);
+    }
+    return affected;
+  }
+
+  function removeLastSeenIdentityIndex(playerKey: string) {
+    const identity = lastSeenIdentityByKey.get(playerKey);
+    if (!identity) return '';
+    lastSeenIdentityByKey.delete(playerKey);
+    if (lastSeenKeyByIdentity.get(identity) === playerKey) lastSeenKeyByIdentity.delete(identity);
+    return identity;
+  }
+
+  function upsertLastSeenIdentityIndex(snapshot: any, playerKey: string) {
+    removeLastSeenIdentityIndex(playerKey);
+    const data = getPlayerDataNode(snapshot?.lastSeenPlayers?.[playerKey]);
+    if (!data) return '';
+    const identity = normalizedIdentity(data.playerUUID || playerKey);
+    if (!identity) return '';
+    lastSeenIdentityByKey.set(playerKey, identity);
+    lastSeenKeyByIdentity.set(identity, playerKey);
+    return identity;
+  }
+
+  function rebuildPlayerIdentityIndexes(snapshot: any) {
+    onlineIdentitiesByPlayerKey.clear();
+    onlineIdentityRefCount.clear();
+    playerKeysByIdentity.clear();
+    lastSeenIdentityByKey.clear();
+    lastSeenKeyByIdentity.clear();
+    for (const playerKey of Object.keys(snapshot?.players || {})) upsertOnlinePlayerIdentityIndex(snapshot, playerKey);
+    for (const playerKey of Object.keys(snapshot?.lastSeenPlayers || {})) upsertLastSeenIdentityIndex(snapshot, playerKey);
+  }
+
+  function getLastSeenViewportBounds(map: any) {
+    try {
+      const bounds = map?.getBounds?.();
+      return bounds?.pad ? bounds.pad(0.25) : bounds;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function renderSingleLastSeenMarker(map: any, snapshot: any, playerKey: string, wantedDim: string, bounds: any = getLastSeenViewportBounds(map)) {
+    if (!Boolean(CONFIG.SHOW_LAST_SEEN_PLAYERS)) {
+      removeLastSeenMarker(playerKey);
+      return;
+    }
+    const data = getPlayerDataNode(snapshot?.lastSeenPlayers?.[playerKey]);
+    const identity = lastSeenIdentityByKey.get(playerKey) || normalizedIdentity(data?.playerUUID || playerKey);
+    if (!data || !identity || onlineIdentityRefCount.has(identity)) {
+      removeLastSeenMarker(playerKey);
+      return;
+    }
+    const dim = normalizeDimension(data.dimension);
+    const x = readNumber(data.x);
+    const y = readNumber(data.y);
+    const z = readNumber(data.z);
+    if ((wantedDim && dim !== wantedDim) || x === null || y === null || z === null) {
+      removeLastSeenMarker(playerKey);
+      return;
+    }
+    const latLng = worldToLatLng(map, x, z);
+    if (bounds?.contains && !bounds.contains(latLng)) {
+      removeLastSeenMarker(playerKey);
+      return;
+    }
+    const tabPlayerId = String(data.playerUUID || playerKey);
+    const tabInfo = deps.getTabPlayerInfo(tabPlayerId);
+    const playerName = String(tabInfo?.name || tabInfo?.autoName || data.playerName || data.playerUUID || playerKey);
+    const relation = tabInfo ? deps.resolvePlayerRelation(tabPlayerId, playerName, tabInfo) : null;
+    upsertLastSeenMarker(map, playerKey, { ...data, x, y, z, tabInfo, relation });
+  }
+
+  function refreshVisibleLastSeenMarkers(map: any, snapshot: any, wantedDim: string) {
     if (!Boolean(CONFIG.SHOW_LAST_SEEN_PLAYERS)) {
       clearLastSeenMarkers();
       return;
     }
-    const onlineIdentities = new Set<string>();
-    const players = snapshot && typeof snapshot.players === 'object' ? snapshot.players : {};
-    for (const [playerId, rawNode] of Object.entries(players)) {
-      const data = getPlayerDataNode(rawNode);
-      onlineIdentities.add(normalizedIdentity(playerId));
-      if (data) onlineIdentities.add(normalizedIdentity(data.playerUUID));
-    }
-
+    const bounds = getLastSeenViewportBounds(map);
     const nextIds = new Set<string>();
-    const history = snapshot && typeof snapshot.lastSeenPlayers === 'object'
-      ? snapshot.lastSeenPlayers
-      : {};
-    for (const [playerId, rawNode] of Object.entries(history)) {
-      const data = getPlayerDataNode(rawNode);
-      if (!data) continue;
-      const identity = normalizedIdentity(data.playerUUID || playerId);
-      if (onlineIdentities.has(identity)) continue;
-      const dim = normalizeDimension(data.dimension);
-      if (wantedDim && dim !== wantedDim) continue;
-      const x = readNumber(data.x);
-      const y = readNumber(data.y);
-      const z = readNumber(data.z);
-      if (x === null || y === null || z === null) continue;
-      const tabPlayerId = String(data.playerUUID || playerId);
-      const tabInfo = deps.getTabPlayerInfo(tabPlayerId);
-      const playerName = String(tabInfo?.name || tabInfo?.autoName || data.playerName || data.playerUUID || playerId);
-      const relation = tabInfo
-        ? deps.resolvePlayerRelation(tabPlayerId, playerName, tabInfo)
-        : null;
-      nextIds.add(String(playerId));
-      upsertLastSeenMarker(map, String(playerId), { ...data, x, y, z, tabInfo, relation });
+    for (const playerKey of Object.keys(snapshot?.lastSeenPlayers || {})) {
+      renderSingleLastSeenMarker(map, snapshot, playerKey, wantedDim, bounds);
+      if (lastSeenMarkersById.has(playerKey)) nextIds.add(playerKey);
     }
-    for (const playerId of Array.from(lastSeenMarkersById.keys())) {
-      if (!nextIds.has(playerId)) removeLastSeenMarker(playerId);
+    for (const playerKey of Array.from(lastSeenMarkersById.keys())) {
+      if (!nextIds.has(playerKey)) removeLastSeenMarker(playerKey);
     }
+  }
+
+  function scheduleLastSeenViewportRefresh() {
+    if (lastSeenViewportFrame !== null) return;
+    const flush = () => {
+      lastSeenViewportFrame = null;
+      lastSeenViewportUsesRaf = false;
+      const map = capturedMap || findMapByDom();
+      if (!map || !latestSnapshotForViewport || mapInteractionPaused) return;
+      refreshVisibleLastSeenMarkers(map, latestSnapshotForViewport, normalizeDimension(CONFIG.TARGET_DIMENSION));
+    };
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      lastSeenViewportUsesRaf = true;
+      lastSeenViewportFrame = globalThis.requestAnimationFrame(flush);
+    } else {
+      lastSeenViewportFrame = setTimeout(flush, 16);
+    }
+  }
+
+  function rebuildLastSeenMarkers(map: any, snapshot: any, wantedDim: string) {
+    rebuildPlayerIdentityIndexes(snapshot);
+    for (const playerKey of Array.from(lastSeenContentMemoById.keys())) {
+      if (!snapshot?.lastSeenPlayers?.[playerKey]) lastSeenContentMemoById.delete(playerKey);
+    }
+    refreshVisibleLastSeenMarkers(map, snapshot, wantedDim);
   }
 
   function upsertReporterEffects(map: any, playerId: string, payload: any, isReporter: boolean) {
@@ -2379,6 +2546,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     const nextIds = new Set<string>();
     const nextPlayerIds = new Set<string>();
     const reporterIdentities = getReportingPlayerIdentities(snapshot);
+    cachedReporterIdentities = reporterIdentities;
 
     if (players && typeof players === 'object') {
       for (const [playerId, rawNode] of Object.entries(players)) {
@@ -2772,30 +2940,63 @@ export function createMapProjection(deps: MapProjectionDeps) {
     }
   }
 
-  function applySnapshotPatch(map: any, snapshot: any, changeSet: SnapshotChangeSet) {
+  function applySnapshotPatch(
+    map: any,
+    snapshot: any,
+    changeSet: SnapshotChangeSet,
+    affectedTabPlayerIds: Iterable<string> = [],
+  ) {
     const wantedDim = normalizeDimension(CONFIG.TARGET_DIMENSION);
-    const players = snapshot && typeof snapshot === 'object' ? snapshot.players : null;
-    const playerIds = players && typeof players === 'object' ? Object.keys(players) : [];
-    const reporterIdentities = getReportingPlayerIdentities(snapshot);
-    const shouldRefreshAllPlayers =
-      changeSet.dirtyScopes.tabState ||
-      changeSet.dirtyScopes.connections;
+    const reporterIdentities = (changeSet.dirtyScopes.tabState || changeSet.dirtyScopes.connections)
+      ? getReportingPlayerIdentities(snapshot)
+      : cachedReporterIdentities;
+    cachedReporterIdentities = reporterIdentities;
+    const changedPlayerKeys = new Set<string>();
+    const affectedLastSeenIdentities = new Set<string>();
+    const affectedTabIdentities = new Set(Array.from(affectedTabPlayerIds, normalizedIdentity).filter(Boolean));
+
+    if (changeSet.dirtyScopes.players) {
+      for (const playerId of changeSet.deleteIds.players) {
+        for (const identity of removeOnlinePlayerIdentityIndex(String(playerId))) affectedLastSeenIdentities.add(identity);
+      }
+      for (const playerId of changeSet.upsertIds.players) {
+        for (const identity of upsertOnlinePlayerIdentityIndex(snapshot, String(playerId))) affectedLastSeenIdentities.add(identity);
+      }
+    }
+
+    if (changeSet.dirtyScopes.lastSeenPlayers) {
+      for (const playerId of changeSet.deleteIds.lastSeenPlayers) {
+        const identity = removeLastSeenIdentityIndex(String(playerId));
+        if (identity) affectedLastSeenIdentities.add(identity);
+        forgetLastSeenMarker(String(playerId));
+      }
+      for (const playerId of changeSet.upsertIds.lastSeenPlayers) {
+        const identity = upsertLastSeenIdentityIndex(snapshot, String(playerId));
+        if (identity) affectedLastSeenIdentities.add(identity);
+      }
+    }
 
     if (changeSet.dirtyScopes.players) {
       for (const playerId of changeSet.deleteIds.players) {
         removeMarkerById(String(playerId));
         reporterEffectsById.delete(String(playerId));
       }
+      for (const playerId of changeSet.upsertIds.players) {
+        changedPlayerKeys.add(String(playerId));
+      }
     }
 
-    if (shouldRefreshAllPlayers) {
-      for (const playerId of playerIds) {
-        applySinglePlayerUpdate(map, snapshot, String(playerId), wantedDim, reporterIdentities);
+    for (const identity of affectedTabIdentities) {
+      for (const playerKey of playerKeysByIdentity.get(identity) || []) changedPlayerKeys.add(playerKey);
+      affectedLastSeenIdentities.add(identity);
+    }
+    if (changeSet.dirtyScopes.connections) {
+      for (const connectionId of [...changeSet.upsertIds.connections, ...changeSet.deleteIds.connections]) {
+        for (const playerKey of playerKeysByIdentity.get(normalizedIdentity(connectionId)) || []) changedPlayerKeys.add(playerKey);
       }
-    } else if (changeSet.dirtyScopes.players) {
-      for (const playerId of changeSet.upsertIds.players) {
-        applySinglePlayerUpdate(map, snapshot, String(playerId), wantedDim, reporterIdentities);
-      }
+    }
+    for (const playerKey of changedPlayerKeys) {
+      applySinglePlayerUpdate(map, snapshot, playerKey, wantedDim, reporterIdentities);
     }
 
     if (changeSet.dirtyScopes.entities) {
@@ -2807,8 +3008,9 @@ export function createMapProjection(deps: MapProjectionDeps) {
       rebuildArmorStandPairMarkers(map, snapshot, wantedDim);
     }
 
-    if (changeSet.dirtyScopes.players || changeSet.dirtyScopes.lastSeenPlayers || changeSet.dirtyScopes.tabState) {
-      rebuildLastSeenMarkers(map, snapshot, wantedDim);
+    for (const identity of affectedLastSeenIdentities) {
+      const lastSeenKey = lastSeenKeyByIdentity.get(identity);
+      if (lastSeenKey) renderSingleLastSeenMarker(map, snapshot, lastSeenKey, wantedDim);
     }
 
     if (changeSet.dirtyScopes.waypoints || changeSet.dirtyScopes.players || changeSet.dirtyScopes.entities) {
@@ -2819,7 +3021,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
       applyDirtyBattleChunks(map, snapshot, wantedDim, changeSet);
     }
 
-    if (shouldRefreshAllPlayers || changeSet.dirtyScopes.players || changeSet.dirtyScopes.entities) {
+    if (changedPlayerKeys.size || changeSet.dirtyScopes.players || changeSet.dirtyScopes.entities) {
       rebuildReporterEffectLayers(map);
     }
 
@@ -2843,8 +3045,13 @@ export function createMapProjection(deps: MapProjectionDeps) {
     return true;
   }
 
-  function applySnapshotUpdate(snapshot: any, changeSet: SnapshotChangeSet | null = null) {
-    rememberPendingReplay(snapshot, changeSet);
+  function applySnapshotUpdate(
+    snapshot: any,
+    changeSet: SnapshotChangeSet | null = null,
+    affectedTabPlayerIds: Iterable<string> = [],
+  ) {
+    latestSnapshotForViewport = snapshot;
+    rememberPendingReplay(snapshot, changeSet, affectedTabPlayerIds);
     if (!snapshot) return false;
     ensureOverlayStyles();
     const map = capturedMap || findMapByDom();
@@ -2854,15 +3061,22 @@ export function createMapProjection(deps: MapProjectionDeps) {
     if (!map || !leafletRef || !map._loaded) return false;
     if (mapInteractionPaused) return false;
 
+    const applyRequest = latestSnapshotForReplay || {
+      snapshot,
+      changeSet,
+      affectedTabPlayerIds: new Set(affectedTabPlayerIds),
+    };
     const applyStartedAt = performance.now();
-    if (!changeSet || changeSet.kind === 'full') {
-      applySnapshotPlayers(map, snapshot);
+    if (!applyRequest.changeSet || applyRequest.changeSet.kind === 'full') {
+      applySnapshotPlayers(map, applyRequest.snapshot);
       lastApplyMode = 'full';
     } else {
-      applySnapshotPatch(map, snapshot, changeSet);
+      applySnapshotPatch(map, applyRequest.snapshot, applyRequest.changeSet, applyRequest.affectedTabPlayerIds);
       lastApplyMode = 'patch';
     }
     lastApplyDurationMs = Math.max(0, performance.now() - applyStartedAt);
+    latestSnapshotForReplay = null;
+    pendingInteractionReplay = null;
     emitDebugStateChanged();
     return true;
   }
@@ -2993,6 +3207,12 @@ export function createMapProjection(deps: MapProjectionDeps) {
     markerGeometryMemoById.clear();
     markerRenderMemoById.clear();
     clearLastSeenMarkers();
+    lastSeenContentMemoById.clear();
+    onlineIdentitiesByPlayerKey.clear();
+    onlineIdentityRefCount.clear();
+    playerKeysByIdentity.clear();
+    lastSeenIdentityByKey.clear();
+    lastSeenKeyByIdentity.clear();
 
     for (const m of waypointsById.values()) {
       try { m.remove(); } catch (_) {}
@@ -3018,7 +3238,17 @@ export function createMapProjection(deps: MapProjectionDeps) {
       try { clearTimeout(pendingSnapshotReplayTimer); } catch (_) {}
       pendingSnapshotReplayTimer = null;
     }
+    if (lastSeenViewportFrame !== null) {
+      if (lastSeenViewportUsesRaf && typeof globalThis.cancelAnimationFrame === 'function') {
+        globalThis.cancelAnimationFrame(Number(lastSeenViewportFrame));
+      } else {
+        clearTimeout(lastSeenViewportFrame as ReturnType<typeof setTimeout>);
+      }
+      lastSeenViewportFrame = null;
+      lastSeenViewportUsesRaf = false;
+    }
     latestSnapshotForReplay = null;
+    latestSnapshotForViewport = null;
     pendingInteractionReplay = null;
     mapInteractionPaused = false;
     interactionReplayDroppedCount = 0;

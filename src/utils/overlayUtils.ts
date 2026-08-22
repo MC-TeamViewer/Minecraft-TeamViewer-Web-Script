@@ -340,9 +340,8 @@ export function applyScopePatchMap(
   scopePatch: Record<string, unknown> | null | undefined,
   requiredKeysForNew: string[] | null = null
 ) {
-  const next = (baseMap && typeof baseMap === 'object') ? { ...baseMap } : {};
   if (!scopePatch || typeof scopePatch !== 'object') {
-    return next;
+    return (baseMap && typeof baseMap === 'object') ? baseMap : {};
   }
 
   const patchRecord = scopePatch as Record<string, unknown>;
@@ -350,6 +349,12 @@ export function applyScopePatchMap(
     ? patchRecord.upsert as Record<string, unknown>
     : {};
   const remove = Array.isArray(patchRecord.delete) ? patchRecord.delete as string[] : [];
+  if (Object.keys(upsert).length === 0 && remove.length === 0) {
+    return (baseMap && typeof baseMap === 'object') ? baseMap : {};
+  }
+  // Snapshot consumers use an explicit change set, so the outer cache can stay
+  // stable. Only changed value nodes are replaced.
+  const next = (baseMap && typeof baseMap === 'object') ? baseMap : {};
 
   for (const [objectId, value] of Object.entries(upsert)) {
     const prev = next[objectId] as Record<string, unknown>;

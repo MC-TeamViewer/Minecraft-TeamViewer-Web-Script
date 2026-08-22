@@ -1,6 +1,7 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { describe, expect, it } from 'vitest';
 import { applyScopePatchMap, shouldResyncForScopeMissingBaseline } from '../utils/overlayUtils';
+import { mergeSnapshotChangeSets, type SnapshotChangeSet } from './wsClient';
 import { ProtobufNetworkMessageCodec } from './messageCodec';
 import { buildTabHistoryLookupRequest, buildWebMapHandshake } from './networkSchemas';
 import {
@@ -194,5 +195,52 @@ describe('0.7.0 protobuf protocol', () => {
     ) as any;
     expect(merged[chunkId].symbol).toBe('!');
     expect(merged[chunkId]).not.toHaveProperty('colorNote');
+  });
+
+  it('reuses an unchanged scope cache and mutates only explicitly patched nodes', () => {
+    const base = {
+      first: { x: 1, untouched: true },
+      second: { x: 2 },
+    };
+    expect(applyScopePatchMap(base, undefined)).toBe(base);
+    const merged = applyScopePatchMap(base, { upsert: { first: { x: 3 } } }) as typeof base;
+    expect(merged).toBe(base);
+    expect(merged.first).toEqual({ x: 3, untouched: true });
+    expect(merged.second).toBe(base.second);
+  });
+
+  it('coalesces per-frame changes with last operation wins and a dedicated history scope', () => {
+    const emptyFlags = () => ({
+      players: false, entities: false, waypoints: false, battleChunks: false,
+      lastSeenPlayers: false, playerMarks: false, tabHistory: false,
+      tabState: false, connections: false,
+    });
+    const emptyIds = () => ({
+      players: [], entities: [], waypoints: [], battleChunks: [],
+      lastSeenPlayers: [], playerMarks: [], tabHistory: [],
+      tabState: [], connections: [],
+    });
+    const first: SnapshotChangeSet = {
+      kind: 'patch',
+      dirtyScopes: { ...emptyFlags(), players: true, tabHistory: true },
+      upsertIds: { ...emptyIds(), players: ['alice'], tabHistory: ['old'] },
+      deleteIds: emptyIds(),
+      hasWorldRenderImpact: true,
+      perf: { decodeMs: 1, mergeMs: 2 },
+    };
+    const second: SnapshotChangeSet = {
+      kind: 'patch',
+      dirtyScopes: { ...emptyFlags(), players: true, tabHistory: true },
+      upsertIds: { ...emptyIds(), players: ['bob'], tabHistory: ['new'] },
+      deleteIds: { ...emptyIds(), players: ['alice'], tabHistory: ['old'] },
+      hasWorldRenderImpact: true,
+      perf: { decodeMs: 3, mergeMs: 4 },
+    };
+    const merged = mergeSnapshotChangeSets(first, second);
+    expect(merged.upsertIds.players).toEqual(['bob']);
+    expect(merged.deleteIds.players).toEqual(['alice']);
+    expect(merged.upsertIds.tabHistory).toEqual(['new']);
+    expect(merged.deleteIds.tabHistory).toEqual(['old']);
+    expect(merged.perf).toEqual({ decodeMs: 4, mergeMs: 6 });
   });
 });

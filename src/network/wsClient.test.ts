@@ -1,0 +1,190 @@
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  HandshakeAckSchema,
+  TabHistoryCapabilitiesSchema,
+  TabHistoryDigestSchema,
+  TabHistoryEntrySchema,
+  TabHistoryHeadSchema,
+  TabHistoryLookupChunkSchema,
+  TabHistoryLookupResultSchema,
+  TabHistorySyncChunkSchema,
+  TabHistorySyncMode,
+  TabPlayerEntrySchema,
+  WireChannel,
+  WireEnvelopeSchema,
+} from './proto/teamviewer/v1/teamviewer_pb';
+import { createWebMapWsClient, type SnapshotChangeSet } from './wsClient';
+
+class FakeWebSocket {
+  static OPEN = 1;
+  static instances: FakeWebSocket[] = [];
+  readyState = FakeWebSocket.OPEN;
+  binaryType = '';
+  sent: Array<ArrayBuffer | Uint8Array> = [];
+  onopen: null | (() => void) = null;
+  onmessage: null | ((event: { data: ArrayBuffer | Uint8Array }) => Promise<void> | void) = null;
+  onerror: null | ((event: any) => void) = null;
+  onclose: null | ((event: any) => void) = null;
+
+  constructor(public url: string) {
+    FakeWebSocket.instances.push(this);
+  }
+
+  send(data: ArrayBuffer | Uint8Array) {
+    this.sent.push(data);
+  }
+
+  close() {
+    this.readyState = 3;
+  }
+
+  async receive(data: Uint8Array) {
+    const buffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+    await this.onmessage?.({ data: buffer });
+  }
+}
+
+function inbound(caseName: string, value: any) {
+  return toBinary(WireEnvelopeSchema, create(WireEnvelopeSchema, {
+    channel: WireChannel.WEB_MAP,
+    payload: { case: caseName as any, value },
+  }));
+}
+
+function decodedOutbound(socket: FakeWebSocket, caseName: string) {
+  return socket.sent
+    .map((data) => fromBinary(WireEnvelopeSchema, new Uint8Array(data)))
+    .filter((envelope) => envelope.payload.case === caseName);
+}
+
+function emptyDigest() {
+  return Uint8Array.from('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+    .match(/../g)!
+    .map((hex) => Number.parseInt(hex, 16)));
+}
+
+function createClient(mode: 'full' | 'on_demand', changes: SnapshotChangeSet[] = []) {
+  const client = createWebMapWsClient({
+    getConfig: () => ({
+      ADMIN_WS_URL: 'ws://example.test/web-map/ws',
+      ROOM_CODE: 'room',
+      RECONNECT_INTERVAL_MS: 60_000,
+      TAB_HISTORY_SYNC_MODE: mode,
+    }),
+    onSnapshotChanged: (_snapshot, changeSet) => changes.push(changeSet),
+    onAckMessage: () => {},
+    onWsStatusChanged: () => {},
+  });
+  client.connect();
+  const socket = FakeWebSocket.instances.at(-1)!;
+  socket.onopen?.();
+  return { client, socket };
+}
+
+async function handshake(socket: FakeWebSocket, maxLookupSelectors = 128) {
+  await socket.receive(inbound('handshakeAck', create(HandshakeAckSchema, {
+    ready: true,
+    networkProtocolVersion: '0.7.0',
+    tabHistory: create(TabHistoryCapabilitiesSchema, {
+      supported: true,
+      maxChunkEntries: 256,
+      defaultChunkEntries: 256,
+      maxLookupSelectors,
+      syncModes: [TabHistorySyncMode.FULL, TabHistorySyncMode.DELTA],
+    }),
+  })));
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  FakeWebSocket.instances.length = 0;
+});
+
+describe('Tab history update storm control', () => {
+  it('keeps one sync in flight while repeated digests announce the same head', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const { socket } = createClient('full');
+    await handshake(socket);
+    const digest = emptyDigest();
+    const head = create(TabHistoryHeadSchema, { revision: 1n, digestSha256: digest, recordCount: 0 });
+
+    for (let index = 0; index < 100; index += 1) {
+      await socket.receive(inbound('tabHistoryDigest', create(TabHistoryDigestSchema, { head })));
+    }
+    const requests = decodedOutbound(socket, 'tabHistorySyncRequest');
+    expect(requests).toHaveLength(1);
+    const requestId = (requests[0].payload as any).value.requestId;
+
+    await socket.receive(inbound('tabHistorySyncChunk', create(TabHistorySyncChunkSchema, {
+      requestId,
+      mode: TabHistorySyncMode.FULL,
+      head,
+      chunkIndex: 0,
+      chunkCount: 1,
+      final: true,
+    })));
+    await Promise.resolve();
+    expect(decodedOutbound(socket, 'tabHistorySyncRequest')).toHaveLength(1);
+  });
+
+  it('respects lookup capabilities and sends at most one lookup request at a time', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const { client, socket } = createClient('on_demand');
+    await handshake(socket, 64);
+    const selectors = Array.from({ length: 1000 }, (_, index) => ({
+      uuid: `00000000-0000-0000-0000-${String(index).padStart(12, '0')}`,
+    }));
+    expect(client.requestTabHistory(selectors)).toBe(true);
+    let requests = decodedOutbound(socket, 'tabHistoryLookupRequest');
+    expect(requests).toHaveLength(1);
+    expect((requests[0].payload as any).value.selectors).toHaveLength(64);
+
+    const requestId = (requests[0].payload as any).value.requestId;
+    await socket.receive(inbound('tabHistoryLookupChunk', create(TabHistoryLookupChunkSchema, {
+      requestId,
+      chunkIndex: 0,
+      chunkCount: 1,
+      final: true,
+    })));
+    requests = decodedOutbound(socket, 'tabHistoryLookupRequest');
+    expect(requests).toHaveLength(2);
+  });
+
+  it('stages lookup chunks and publishes one dedicated history change only after final', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const changes: SnapshotChangeSet[] = [];
+    const { client, socket } = createClient('on_demand', changes);
+    await handshake(socket);
+    const uuid = '12345678-1234-5678-9234-567812345678';
+    client.requestTabHistory([{ uuid }]);
+    const request = decodedOutbound(socket, 'tabHistoryLookupRequest')[0];
+    const requestId = (request.payload as any).value.requestId;
+    const entry = create(TabHistoryEntrySchema, {
+      player: create(TabPlayerEntrySchema, { uuid, name: 'Player' }),
+      revision: 1n,
+      etagSha256: new Uint8Array(32),
+    });
+
+    await socket.receive(inbound('tabHistoryLookupChunk', create(TabHistoryLookupChunkSchema, {
+      requestId,
+      results: [create(TabHistoryLookupResultSchema, { selectorIndex: 0, entries: [entry] })],
+      chunkIndex: 0,
+      chunkCount: 2,
+      final: false,
+    })));
+    expect(changes).toHaveLength(0);
+
+    await socket.receive(inbound('tabHistoryLookupChunk', create(TabHistoryLookupChunkSchema, {
+      requestId,
+      chunkIndex: 1,
+      chunkCount: 2,
+      final: true,
+    })));
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(changes).toHaveLength(1);
+    expect(changes[0].dirtyScopes.tabHistory).toBe(true);
+    expect(changes[0].dirtyScopes.tabState).toBe(false);
+    expect(changes[0].upsertIds.tabHistory).toEqual([uuid]);
+  });
+});

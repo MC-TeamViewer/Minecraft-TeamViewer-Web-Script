@@ -109,6 +109,10 @@ import { createSettingsUi } from './ui/settingsUi';
 
   const tabPlayerIndexById = new Map<string, TabPlayerInfo>();
   const tabOnlinePlayerIds = new Set<string>();
+  const historicalTabPlayerInfoById = new Map<string, TabPlayerInfo>();
+  const liveTabCandidatesBySourceId = new Map<string, Map<string, ReturnType<typeof createTabPlayerLabelCandidate>>>();
+  const liveTabCandidatesByPlayerId = new Map<string, Map<string, ReturnType<typeof createTabPlayerLabelCandidate>>>();
+  const snapshotPlayerKeyById = new Map<string, string>();
   const playerSelectorRowById = new Map<string, PlayerSelectorRow>();
   const mapPlayerRowById = new Map<string, MapPlayerRow>();
   let cachedPlayerSelectorRows: PlayerSelectorRow[] | null = null;
@@ -324,15 +328,8 @@ import { createSettingsUi } from './ui/settingsUi';
     const rawPlayerId = String(playerId || '').trim();
     const direct = getPlayerDataNode(players[rawPlayerId]);
     if (direct) return direct;
-
-    const normalizedPlayerId = normalizePlayerId(rawPlayerId);
-    if (!normalizedPlayerId) return null;
-    for (const [candidateId, node] of Object.entries(players)) {
-      if (normalizePlayerId(candidateId) === normalizedPlayerId) {
-        return getPlayerDataNode(node) || null;
-      }
-    }
-    return null;
+    const snapshotKey = snapshotPlayerKeyById.get(getTabPlayerIndexKey(rawPlayerId));
+    return snapshotKey ? getPlayerDataNode(players[snapshotKey]) || null : null;
   }
 
   function getTabPlayerIndexKey(playerId: unknown) {
@@ -340,42 +337,141 @@ import { createSettingsUi } from './ui/settingsUi';
     return normalizePlayerId(rawPlayerId) || rawPlayerId.toLowerCase();
   }
 
+  function sameTabPlayerInfo(left: TabPlayerInfo | null | undefined, right: TabPlayerInfo | null | undefined) {
+    if (!left || !right) return left === right;
+    return left.name === right.name
+      && left.teamText === right.teamText
+      && left.teamColor === right.teamColor
+      && left.autoName === right.autoName
+      && left.displayNameRaw === right.displayNameRaw
+      && left.prefixedName === right.prefixedName
+      && left.scoreboardTeamId === right.scoreboardTeamId
+      && left.scoreboardPrefix === right.scoreboardPrefix
+      && left.scoreboardSuffix === right.scoreboardSuffix;
+  }
+
+  function recomputeEffectiveTabPlayer(playerId: string) {
+    const previous = tabPlayerIndexById.get(playerId) || null;
+    const candidates = Array.from(liveTabCandidatesByPlayerId.get(playerId)?.values() || []);
+    const live = selectTabPlayerLabel(candidates);
+    const next = live || historicalTabPlayerInfoById.get(playerId) || null;
+    if (live) tabOnlinePlayerIds.add(playerId);
+    else tabOnlinePlayerIds.delete(playerId);
+    if (next) tabPlayerIndexById.set(playerId, next);
+    else tabPlayerIndexById.delete(playerId);
+    return !sameTabPlayerInfo(previous, next);
+  }
+
+  function removeLiveTabReport(sourceId: string, affectedIds: Set<string>) {
+    const previous = liveTabCandidatesBySourceId.get(sourceId);
+    if (!previous) return;
+    liveTabCandidatesBySourceId.delete(sourceId);
+    for (const playerId of previous.keys()) {
+      affectedIds.add(playerId);
+      const sources = liveTabCandidatesByPlayerId.get(playerId);
+      sources?.delete(sourceId);
+      if (sources?.size === 0) liveTabCandidatesByPlayerId.delete(playerId);
+    }
+  }
+
+  function upsertLiveTabReport(sourceId: string, report: any, affectedIds: Set<string>) {
+    removeLiveTabReport(sourceId, affectedIds);
+    if (!report || typeof report !== 'object') return;
+    const sourceCandidates = new Map<string, ReturnType<typeof createTabPlayerLabelCandidate>>();
+    const players = Array.isArray(report.players) ? report.players : [];
+    for (const node of players) {
+      const info = createTabPlayerInfoFromNode(node);
+      const playerId = getTabPlayerIndexKey(node?.uuid || node?.id);
+      if (!info || !playerId) continue;
+      const candidate = createTabPlayerLabelCandidate(info, sourceId, report.timestamp);
+      sourceCandidates.set(playerId, candidate);
+      const sources = liveTabCandidatesByPlayerId.get(playerId) || new Map();
+      sources.set(sourceId, candidate);
+      liveTabCandidatesByPlayerId.set(playerId, sources);
+      affectedIds.add(playerId);
+    }
+    if (sourceCandidates.size) liveTabCandidatesBySourceId.set(sourceId, sourceCandidates);
+  }
+
+  function rebuildSnapshotPlayerIndex() {
+    snapshotPlayerKeyById.clear();
+    for (const [playerId, node] of Object.entries(getSnapshotPlayers() || {})) {
+      const data = getPlayerDataNode(node);
+      for (const candidate of [playerId, data?.playerUUID, data?.uuid, data?.id]) {
+        const normalized = getTabPlayerIndexKey(candidate);
+        if (normalized) snapshotPlayerKeyById.set(normalized, playerId);
+      }
+    }
+  }
+
+  function updateSnapshotPlayerIndex(changeSet: SnapshotChangeSet) {
+    const players = getSnapshotPlayers() || {};
+    for (const playerId of changeSet.deleteIds.players) {
+      const normalized = getTabPlayerIndexKey(playerId);
+      if (normalized) snapshotPlayerKeyById.delete(normalized);
+    }
+    for (const playerId of changeSet.upsertIds.players) {
+      const data = getPlayerDataNode(players[playerId]);
+      for (const candidate of [playerId, data?.playerUUID, data?.uuid, data?.id]) {
+        const normalized = getTabPlayerIndexKey(candidate);
+        if (normalized) snapshotPlayerKeyById.set(normalized, playerId);
+      }
+    }
+  }
+
   function rebuildTabPlayerIndex() {
     tabPlayerIndexById.clear();
     tabOnlinePlayerIds.clear();
-    const tabState = latestSnapshot && typeof latestSnapshot === 'object' ? latestSnapshot.tabState : null;
-    const reports = tabState && typeof tabState.reports === 'object' ? tabState.reports : null;
-    const liveCandidatesById = new Map<string, ReturnType<typeof createTabPlayerLabelCandidate>[]>();
-    for (const [sourceId, report] of Object.entries(reports || {})) {
-      if (!report || typeof report !== 'object') continue;
-      const players = Array.isArray((report as any).players) ? (report as any).players : [];
-      for (const node of players) {
-        const info = createTabPlayerInfoFromNode(node);
-        if (!info) continue;
-        const playerId = getTabPlayerIndexKey(node.uuid || node.id);
-        if (!playerId) continue;
-        const candidates = liveCandidatesById.get(playerId) || [];
-        candidates.push(createTabPlayerLabelCandidate(info, sourceId, (report as any).timestamp));
-        liveCandidatesById.set(playerId, candidates);
-        tabOnlinePlayerIds.add(playerId);
-      }
-    }
-
-    for (const [playerId, candidates] of liveCandidatesById) {
-      const info = selectTabPlayerLabel(candidates);
-      if (info) tabPlayerIndexById.set(playerId, info);
-    }
-
+    historicalTabPlayerInfoById.clear();
+    liveTabCandidatesBySourceId.clear();
+    liveTabCandidatesByPlayerId.clear();
     const history = latestSnapshot && typeof latestSnapshot === 'object' ? latestSnapshot.tabHistory : null;
-    if (!history || typeof history !== 'object') return;
-    for (const entry of Object.values(history)) {
+    for (const entry of Object.values(history || {})) {
       const node = entry && typeof entry === 'object' ? (entry as any).player : null;
       const info = createTabPlayerInfoFromNode(node);
-      if (!info) continue;
-      const playerId = getTabPlayerIndexKey(node.uuid);
-      if (!playerId) continue;
-      if (!tabPlayerIndexById.has(playerId)) tabPlayerIndexById.set(playerId, info);
+      const playerId = getTabPlayerIndexKey(node?.uuid);
+      if (info && playerId) historicalTabPlayerInfoById.set(playerId, info);
     }
+    const tabState = latestSnapshot && typeof latestSnapshot === 'object' ? latestSnapshot.tabState : null;
+    const reports = tabState && typeof tabState.reports === 'object' ? tabState.reports : null;
+    const affectedIds = new Set<string>(historicalTabPlayerInfoById.keys());
+    for (const [sourceId, report] of Object.entries(reports || {})) {
+      upsertLiveTabReport(sourceId, report, affectedIds);
+    }
+    for (const playerId of affectedIds) recomputeEffectiveTabPlayer(playerId);
+  }
+
+  function applyTabDirectoryChange(changeSet: SnapshotChangeSet) {
+    const affectedIds = new Set<string>();
+    if (changeSet.dirtyScopes.tabHistory) {
+      const history = latestSnapshot?.tabHistory || {};
+      for (const playerId of changeSet.deleteIds.tabHistory) {
+        const normalized = getTabPlayerIndexKey(playerId);
+        if (!normalized) continue;
+        historicalTabPlayerInfoById.delete(normalized);
+        affectedIds.add(normalized);
+      }
+      for (const playerId of changeSet.upsertIds.tabHistory) {
+        const normalized = getTabPlayerIndexKey(playerId);
+        if (!normalized) continue;
+        const info = createTabPlayerInfoFromNode(history[playerId]?.player || history[normalized]?.player);
+        if (info) historicalTabPlayerInfoById.set(normalized, info);
+        else historicalTabPlayerInfoById.delete(normalized);
+        affectedIds.add(normalized);
+      }
+    }
+    if (changeSet.dirtyScopes.tabState) {
+      const reports = latestSnapshot?.tabState?.reports || {};
+      if (changeSet.upsertIds.tabState.includes('tabState')) {
+        for (const sourceId of Array.from(liveTabCandidatesBySourceId.keys())) removeLiveTabReport(sourceId, affectedIds);
+        for (const [sourceId, report] of Object.entries(reports)) upsertLiveTabReport(sourceId, report, affectedIds);
+      } else {
+        for (const sourceId of changeSet.deleteIds.tabState) removeLiveTabReport(sourceId, affectedIds);
+        for (const sourceId of changeSet.upsertIds.tabState) upsertLiveTabReport(sourceId, reports[sourceId], affectedIds);
+      }
+    }
+    for (const playerId of affectedIds) recomputeEffectiveTabPlayer(playerId);
+    return affectedIds;
   }
 
   function getTabPlayerInfo(playerId: string) {
@@ -640,7 +736,7 @@ import { createSettingsUi } from './ui/settingsUi';
     if (!normalizedId) return null;
     const tabInfo = getTabPlayerInfo(normalizedId);
     const playerData = getSnapshotPlayerData(normalizedId);
-    if (!tabInfo && !playerData) {
+    if (!tabOnlinePlayerIds.has(getTabPlayerIndexKey(normalizedId)) && !playerData) {
       return null;
     }
 
@@ -740,7 +836,7 @@ import { createSettingsUi } from './ui/settingsUi';
 
   function rebuildPlayerSelectorRows() {
     playerSelectorRowById.clear();
-    const nextIds = new Set<string>(tabPlayerIndexById.keys());
+    const nextIds = new Set<string>(tabOnlinePlayerIds);
     const snapshotPlayers = getSnapshotPlayers();
     if (snapshotPlayers) {
       for (const playerId of Object.keys(snapshotPlayers)) {
@@ -836,17 +932,22 @@ import { createSettingsUi } from './ui/settingsUi';
   function syncDerivedPlayersForChange(changeSet: SnapshotChangeSet | null) {
     const deriveStartedAt = performance.now();
     if (!changeSet || changeSet.kind === 'full') {
+      rebuildSnapshotPlayerIndex();
       rebuildTabPlayerIndex();
       rebuildAllDerivedPlayerCaches();
       lastPlayerDeriveMs = Math.max(0, performance.now() - deriveStartedAt);
-      return;
+      return new Set<string>([
+        ...tabPlayerIndexById.keys(),
+        ...snapshotPlayerKeyById.keys(),
+      ]);
     }
 
-    if (changeSet.dirtyScopes.tabState) {
-      rebuildTabPlayerIndex();
-      rebuildAllDerivedPlayerCaches();
-      lastPlayerDeriveMs = Math.max(0, performance.now() - deriveStartedAt);
-      return;
+    if (changeSet.dirtyScopes.players) updateSnapshotPlayerIndex(changeSet);
+    const affectedTabPlayerIds = applyTabDirectoryChange(changeSet);
+
+    for (const playerId of affectedTabPlayerIds) {
+      upsertPlayerSelectorRow(playerId);
+      upsertMapPlayerRow(playerId);
     }
 
     if (changeSet.dirtyScopes.players) {
@@ -863,6 +964,7 @@ import { createSettingsUi } from './ui/settingsUi';
     onlinePlayerCount = playerSelectorRowById.size;
     visibleMapPlayerCount = mapPlayerRowById.size;
     lastPlayerDeriveMs = Math.max(0, performance.now() - deriveStartedAt);
+    return affectedTabPlayerIds;
   }
 
   const mapProjection = createMapProjection({
@@ -1753,10 +1855,10 @@ import { createSettingsUi } from './ui/settingsUi';
         latestSnapshot = snapshot;
         sameServerFilterEnabled = Boolean(snapshot?.tabState?.enabled);
         settingsUi.setServerFilterEnabled(sameServerFilterEnabled);
-        syncDerivedPlayersForChange(changeSet);
+        const affectedTabPlayerIds = syncDerivedPlayersForChange(changeSet);
         syncRelationUiState();
         lastErrorText = null;
-        mapProjection.applySnapshotUpdate(snapshot, changeSet);
+        mapProjection.applySnapshotUpdate(snapshot, changeSet, affectedTabPlayerIds);
         flushVisiblePlayerUi();
         updateOverviewStatus();
         scheduleOverlayStart(0);
