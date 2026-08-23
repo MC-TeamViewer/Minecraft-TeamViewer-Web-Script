@@ -1,9 +1,10 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { describe, expect, it } from 'vitest';
 import { applyScopePatchMap, shouldResyncForScopeMissingBaseline } from '../utils/overlayUtils';
+import { applyBattleChunkPatch, battleChunkPatchNeedsBaseline } from './battleChunks';
 import { mergeSnapshotChangeSets, type SnapshotChangeSet } from './wsClient';
 import { ProtobufNetworkMessageCodec } from './messageCodec';
-import { buildTabHistoryLookupRequest, buildWebMapHandshake } from './networkSchemas';
+import { buildBattleChunkMetaRequest, buildTabHistoryLookupRequest, buildWebMapHandshake } from './networkSchemas';
 import {
   BattleChunkCoordSchema,
   BattleChunkPatchScopeSchema,
@@ -36,14 +37,14 @@ function encodePatch(patch: Parameters<typeof create<typeof PatchSchema>>[1]) {
   return toBinary(WireEnvelopeSchema, envelope);
 }
 
-describe('0.7.0 protobuf protocol', () => {
-  it('sends protocol 0.7.0 in the real binary web-map handshake', () => {
+describe('0.7.1 protobuf protocol', () => {
+  it('sends protocol 0.7.1 in the real binary web-map handshake', () => {
     const binary = codec.encode(buildWebMapHandshake('test-room'));
     const envelope = fromBinary(WireEnvelopeSchema, new Uint8Array(binary));
 
     expect(envelope.payload.case).toBe('webMapHandshakeRequest');
     if (envelope.payload.case !== 'webMapHandshakeRequest') return;
-    expect(envelope.payload.value.networkProtocolVersion).toBe('0.7.0');
+    expect(envelope.payload.value.networkProtocolVersion).toBe('0.7.1');
     expect(envelope.payload.value.roomCode).toBe('test-room');
   });
 
@@ -147,7 +148,7 @@ describe('0.7.0 protobuf protocol', () => {
     )).toBe(true);
   });
 
-  it('applies clear_fields through the battle-chunk synthetic-id path', () => {
+  it('keeps battle-chunk refs structured while applying clear_fields', () => {
     const chunkRef = create(BattleChunkRefSchema, {
       dimension: 'minecraft:overworld',
       coord: create(BattleChunkCoordSchema, { chunkX: 12, chunkZ: -4 }),
@@ -162,39 +163,79 @@ describe('0.7.0 protobuf protocol', () => {
       }),
     });
     const packet = codec.decode(binary) as any;
-    const chunkId = 'minecraft:overworld|12|-4';
-
-    expect(packet.battleChunks.upsert[chunkId]).toMatchObject({
-      dimension: 'minecraft:overworld',
-      chunkX: 12,
-      chunkZ: -4,
-      symbol: '!',
-      colorRaw: '#ff0000',
-      colorNote: null,
+    expect(packet.battleChunks.upsert[0]).toMatchObject({
+      ref: { dimension: 'minecraft:overworld', chunkX: 12, chunkZ: -4 },
+      data: { symbol: '!', colorRaw: '#ff0000' },
+      clearFields: ['colorNote'],
     });
+    expect(packet.battleChunks.upsert[0].data).not.toHaveProperty('dimension');
+    expect(packet.battleChunks.upsert[0].data).not.toHaveProperty('chunkX');
+    expect(packet.battleChunks.upsert[0].data).not.toHaveProperty('chunkZ');
 
-    const base = {
-      [chunkId]: {
-        dimension: 'minecraft:overworld',
-        chunkX: 12,
-        chunkZ: -4,
+    const base = [{
+      ref: { dimension: 'minecraft:overworld', chunkX: 12, chunkZ: -4 },
+      data: {
         symbol: '?',
         colorRaw: '#00ff00',
         colorNote: 'legacy',
       },
+    }];
+    expect(battleChunkPatchNeedsBaseline(base, packet.battleChunks)).toBe(false);
+    const merged = applyBattleChunkPatch(base, packet.battleChunks);
+    expect(merged[0].ref).toEqual({ dimension: 'minecraft:overworld', chunkX: 12, chunkZ: -4 });
+    expect(merged[0].data.symbol).toBe('!');
+    expect(merged[0].data).not.toHaveProperty('colorNote');
+  });
+
+  it('encodes battle-chunk meta requests directly from structured refs', () => {
+    const envelope = fromBinary(WireEnvelopeSchema, new Uint8Array(codec.encode(buildBattleChunkMetaRequest([
+      { dimension: 'minecraft:overworld', chunkX: -12, chunkZ: 34 },
+      { dimension: 'minecraft:the_nether', chunkX: 7, chunkZ: -8 },
+    ]))));
+    expect(envelope.payload.case).toBe('battleChunkMetaRequest');
+    if (envelope.payload.case !== 'battleChunkMetaRequest') return;
+    expect(envelope.payload.value.battleChunks.map((ref) => ({
+      dimension: ref.dimension,
+      chunkX: ref.coord?.chunkX,
+      chunkZ: ref.coord?.chunkZ,
+    }))).toEqual([
+      { dimension: 'minecraft:overworld', chunkX: -12, chunkZ: 34 },
+      { dimension: 'minecraft:the_nether', chunkX: 7, chunkZ: -8 },
+    ]);
+  });
+
+  it('coalesces battle-chunk changes by structured identity', () => {
+    const emptyFlags = () => ({
+      players: false, entities: false, waypoints: false, battleChunks: false,
+      lastSeenPlayers: false, playerMarks: false, tabHistory: false,
+      tabState: false, connections: false,
+    });
+    const emptyIds = () => ({
+      players: [], entities: [], waypoints: [], battleChunks: [],
+      lastSeenPlayers: [], playerMarks: [], tabHistory: [],
+      tabState: [], connections: [],
+    });
+    const firstRef = { dimension: 'minecraft:overworld', chunkX: -12, chunkZ: 34 };
+    const secondRef = { dimension: 'minecraft:the_nether', chunkX: 7, chunkZ: -8 };
+    const first: SnapshotChangeSet = {
+      kind: 'patch',
+      dirtyScopes: { ...emptyFlags(), battleChunks: true },
+      upsertIds: { ...emptyIds(), battleChunks: [firstRef] },
+      deleteIds: emptyIds(),
+      hasWorldRenderImpact: true,
+      perf: { decodeMs: 0, mergeMs: 0 },
     };
-    expect(shouldResyncForScopeMissingBaseline(
-      base,
-      packet.battleChunks,
-      ['chunkX', 'chunkZ', 'dimension', 'colorRaw'],
-    )).toBe(false);
-    const merged = applyScopePatchMap(
-      base,
-      packet.battleChunks,
-      ['chunkX', 'chunkZ', 'dimension', 'colorRaw'],
-    ) as any;
-    expect(merged[chunkId].symbol).toBe('!');
-    expect(merged[chunkId]).not.toHaveProperty('colorNote');
+    const second: SnapshotChangeSet = {
+      kind: 'patch',
+      dirtyScopes: { ...emptyFlags(), battleChunks: true },
+      upsertIds: { ...emptyIds(), battleChunks: [secondRef] },
+      deleteIds: { ...emptyIds(), battleChunks: [firstRef] },
+      hasWorldRenderImpact: true,
+      perf: { decodeMs: 0, mergeMs: 0 },
+    };
+    const merged = mergeSnapshotChangeSets(first, second);
+    expect(merged.upsertIds.battleChunks).toEqual([secondRef]);
+    expect(merged.deleteIds.battleChunks).toEqual([firstRef]);
   });
 
   it('reuses an unchanged scope cache and mutates only explicitly patched nodes', () => {

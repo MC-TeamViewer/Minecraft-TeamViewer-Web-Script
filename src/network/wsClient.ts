@@ -1,4 +1,10 @@
-import type { WebMapInboundPacket, WebMapOutboundPacket, TabStatePatch } from './networkSchemas';
+import type {
+  BattleChunkEntry,
+  BattleChunkRef,
+  WebMapInboundPacket,
+  WebMapOutboundPacket,
+  TabStatePatch,
+} from './networkSchemas';
 import {
   ADMIN_MIN_COMPATIBLE_NETWORK_PROTOCOL_VERSION,
 } from '../constants';
@@ -18,6 +24,13 @@ import {
   createEmptyWebMapSnapshotModel,
 } from './networkSchemas';
 import { ProtobufNetworkMessageCodec } from './messageCodec';
+import {
+  applyBattleChunkPatch,
+  battleChunkIdentity,
+  battleChunkPatchNeedsBaseline,
+  indexBattleChunkEntries,
+  normalizeBattleChunkRef,
+} from './battleChunks';
 
 type Snapshot = WebMapSnapshot & Record<string, any>;
 
@@ -33,7 +46,9 @@ export type SnapshotScopeName =
   | 'connections';
 
 export type SnapshotScopeFlags = Record<SnapshotScopeName, boolean>;
-export type SnapshotScopeIdBuckets = Record<SnapshotScopeName, string[]>;
+export type SnapshotScopeIdBuckets = {
+  [K in SnapshotScopeName]: K extends 'battleChunks' ? BattleChunkRef[] : string[];
+};
 
 export type SnapshotChangeSet = {
   kind: 'full' | 'patch';
@@ -70,13 +85,32 @@ export function mergeSnapshotChangeSets(
   const deleteIds = createScopeIdBuckets();
   for (const scopeName of SNAPSHOT_SCOPE_NAMES) {
     dirtyScopes[scopeName] = previous.dirtyScopes[scopeName] || incoming.dirtyScopes[scopeName];
+    if (scopeName === 'battleChunks') {
+      const operations = new Map<string, { ref: BattleChunkRef; operation: 'upsert' | 'delete' }>();
+      for (const ref of previous.upsertIds.battleChunks) {
+        operations.set(battleChunkIdentity(ref), { ref, operation: 'upsert' });
+      }
+      for (const ref of previous.deleteIds.battleChunks) {
+        operations.set(battleChunkIdentity(ref), { ref, operation: 'delete' });
+      }
+      for (const ref of incoming.upsertIds.battleChunks) {
+        operations.set(battleChunkIdentity(ref), { ref, operation: 'upsert' });
+      }
+      for (const ref of incoming.deleteIds.battleChunks) {
+        operations.set(battleChunkIdentity(ref), { ref, operation: 'delete' });
+      }
+      for (const { ref, operation } of operations.values()) {
+        (operation === 'upsert' ? upsertIds : deleteIds).battleChunks.push(ref);
+      }
+      continue;
+    }
     const operations = new Map<string, 'upsert' | 'delete'>();
-    for (const id of previous.upsertIds[scopeName]) operations.set(String(id), 'upsert');
-    for (const id of previous.deleteIds[scopeName]) operations.set(String(id), 'delete');
-    for (const id of incoming.upsertIds[scopeName]) operations.set(String(id), 'upsert');
-    for (const id of incoming.deleteIds[scopeName]) operations.set(String(id), 'delete');
+    for (const id of previous.upsertIds[scopeName] as string[]) operations.set(String(id), 'upsert');
+    for (const id of previous.deleteIds[scopeName] as string[]) operations.set(String(id), 'delete');
+    for (const id of incoming.upsertIds[scopeName] as string[]) operations.set(String(id), 'upsert');
+    for (const id of incoming.deleteIds[scopeName] as string[]) operations.set(String(id), 'delete');
     for (const [id, operation] of operations) {
-      (operation === 'upsert' ? upsertIds : deleteIds)[scopeName].push(id);
+      ((operation === 'upsert' ? upsertIds : deleteIds)[scopeName] as string[]).push(id);
     }
   }
   return {
@@ -175,7 +209,7 @@ type WsClientDeps = {
   isDebugEnabled?: () => boolean;
   onSnapshotChanged: (snapshot: Snapshot, changeSet: SnapshotChangeSet) => void;
   onAckMessage: (payload: Record<string, any>) => void;
-  getVisibleBattleChunkIds?: () => string[];
+  getVisibleBattleChunkRefs?: () => BattleChunkRef[];
   onBattleChunkMetaChanged?: () => void;
   onWsStatusChanged: (payload: {
     wsConnected: boolean;
@@ -214,7 +248,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
   let pendingSnapshotChangeSet: SnapshotChangeSet | null = null;
   let snapshotNotificationFrame: number | ReturnType<typeof setTimeout> | null = null;
   let snapshotNotificationUsesRaf = false;
-  let latestBattleChunkMeta: Record<string, any> = {};
+  let latestBattleChunkMeta: Record<string, BattleChunkEntry> = {};
   let tabHistoryEntries: Record<string, any> = {};
   let tabHistoryHead: { revision: bigint; digestSha256: Uint8Array } | null = null;
   let tabHistoryRequestSequence = 0;
@@ -658,10 +692,23 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     return Boolean(value) && typeof value === 'object' && Object.keys(value as Record<string, unknown>).length > 0;
   }
 
-  function getScopePatchIds(scopePatch: unknown) {
+  function getScopePatchIds(scopeName: SnapshotScopeName, scopePatch: unknown) {
     const patchRecord = scopePatch && typeof scopePatch === 'object'
       ? scopePatch as Record<string, unknown>
       : null;
+    if (scopeName === 'battleChunks') {
+      const upsertRefs = Array.isArray(patchRecord?.upsert)
+        ? patchRecord!.upsert
+          .map((item) => normalizeBattleChunkRef((item as BattleChunkEntry)?.ref))
+          .filter((ref): ref is BattleChunkRef => Boolean(ref))
+        : [];
+      const deleteRefs = Array.isArray(patchRecord?.delete)
+        ? patchRecord!.delete
+          .map(normalizeBattleChunkRef)
+          .filter((ref): ref is BattleChunkRef => Boolean(ref))
+        : [];
+      return { upsertIds: upsertRefs, deleteIds: deleteRefs };
+    }
     const upsertIds = patchRecord?.upsert && typeof patchRecord.upsert === 'object'
       ? Object.keys(patchRecord.upsert as Record<string, unknown>)
       : [];
@@ -689,7 +736,14 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     for (const scopeName of scopedMaps) {
       const record = snapshot?.[scopeName];
       if (!record || typeof record !== 'object') continue;
-      upsertIds[scopeName] = Object.keys(record);
+      if (scopeName === 'battleChunks') {
+        upsertIds.battleChunks = Array.isArray(record)
+          ? record.map((entry) => normalizeBattleChunkRef(entry?.ref))
+            .filter((ref): ref is BattleChunkRef => Boolean(ref))
+          : [];
+      } else {
+        (upsertIds as Record<string, unknown>)[scopeName] = Object.keys(record);
+      }
       dirtyScopes[scopeName] = true;
     }
 
@@ -731,9 +785,14 @@ export function createWebMapWsClient(deps: WsClientDeps) {
 
     for (const scopeName of scopedMaps) {
       const scopePatch = (message as Record<string, unknown>)[scopeName];
-      const ids = getScopePatchIds(scopePatch);
-      upsertIds[scopeName] = ids.upsertIds;
-      deleteIds[scopeName] = ids.deleteIds;
+      const ids = getScopePatchIds(scopeName, scopePatch);
+      if (scopeName === 'battleChunks') {
+        upsertIds.battleChunks = ids.upsertIds as BattleChunkRef[];
+        deleteIds.battleChunks = ids.deleteIds as BattleChunkRef[];
+      } else {
+        (upsertIds as Record<string, unknown>)[scopeName] = ids.upsertIds as string[];
+        (deleteIds as Record<string, unknown>)[scopeName] = ids.deleteIds as string[];
+      }
       dirtyScopes[scopeName] = ids.upsertIds.length > 0 || ids.deleteIds.length > 0;
     }
 
@@ -787,11 +846,14 @@ export function createWebMapWsClient(deps: WsClientDeps) {
   }
 
   function getScopeCount(value: unknown) {
+    if (Array.isArray(value)) return value.length;
     if (!value || typeof value !== 'object') return 0;
     const record = value as Record<string, unknown>;
     if (record.upsert || record.delete) {
-      const upsertCount = record.upsert && typeof record.upsert === 'object'
-        ? Object.keys(record.upsert as Record<string, unknown>).length
+      const upsertCount = Array.isArray(record.upsert)
+        ? record.upsert.length
+        : record.upsert && typeof record.upsert === 'object'
+          ? Object.keys(record.upsert as Record<string, unknown>).length
         : 0;
       const deleteCount = Array.isArray(record.delete) ? record.delete.length : 0;
       return upsertCount + deleteCount;
@@ -915,9 +977,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
   }
 
   function pruneBattleChunkMetaCache() {
-    const activeChunkIds = latestSnapshot?.battleChunks && typeof latestSnapshot.battleChunks === 'object'
-      ? new Set(Object.keys(latestSnapshot.battleChunks))
-      : new Set<string>();
+    const activeChunkIds = new Set(indexBattleChunkEntries(latestSnapshot?.battleChunks).keys());
     if (!activeChunkIds.size) {
       latestBattleChunkMeta = {};
       return;
@@ -931,17 +991,19 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     if (!webMapWs || webMapWs.readyState !== WebSocket.OPEN || !wsConnected) {
       return false;
     }
-    const visibleChunkIds = typeof deps.getVisibleBattleChunkIds === 'function'
-      ? deps.getVisibleBattleChunkIds()
+    const visibleChunkRefs = typeof deps.getVisibleBattleChunkRefs === 'function'
+      ? deps.getVisibleBattleChunkRefs()
       : [];
-    const orderedChunkIds = Array.isArray(visibleChunkIds)
-      ? visibleChunkIds.map((item) => String(item || '')).filter(Boolean).slice(0, BATTLE_CHUNK_META_MAX_ITEMS)
+    const orderedChunkRefs = Array.isArray(visibleChunkRefs)
+      ? visibleChunkRefs.map(normalizeBattleChunkRef)
+        .filter((ref): ref is BattleChunkRef => Boolean(ref))
+        .slice(0, BATTLE_CHUNK_META_MAX_ITEMS)
       : [];
-    if (!orderedChunkIds.length) {
+    if (!orderedChunkRefs.length) {
       return false;
     }
     try {
-      webMapWs.send(messageCodec.encode(buildBattleChunkMetaRequest(orderedChunkIds)));
+      webMapWs.send(messageCodec.encode(buildBattleChunkMetaRequest(orderedChunkRefs)));
       return true;
     } catch (error) {
       recordRuntimeError('send_battle_chunk_meta_request', error);
@@ -1022,7 +1084,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
         players: (message.players && typeof message.players === 'object') ? message.players : {},
         entities: (message.entities && typeof message.entities === 'object') ? message.entities : {},
         waypoints: (message.waypoints && typeof message.waypoints === 'object') ? message.waypoints : {},
-        battleChunks: (message.battleChunks && typeof message.battleChunks === 'object') ? message.battleChunks : {},
+        battleChunks: Array.isArray(message.battleChunks) ? message.battleChunks : [],
         lastSeenPlayers: (message.lastSeenPlayers && typeof message.lastSeenPlayers === 'object') ? message.lastSeenPlayers : {},
         playerMarks: (message.playerMarks && typeof message.playerMarks === 'object') ? message.playerMarks : {},
         tabState: (message.tabState && typeof message.tabState === 'object') ? message.tabState : { enabled: false, reports: {}, groups: [] },
@@ -1036,13 +1098,11 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     }
 
     if (message.type === 'battle_chunk_meta_snapshot') {
-      const metaPatch = message.battleChunks && typeof message.battleChunks === 'object'
-        ? message.battleChunks
-        : {};
-      latestBattleChunkMeta = {
-        ...latestBattleChunkMeta,
-        ...metaPatch,
-      };
+      const metaPatch = Array.isArray(message.battleChunks) ? message.battleChunks : [];
+      for (const entry of metaPatch) {
+        const ref = normalizeBattleChunkRef(entry?.ref);
+        if (ref) latestBattleChunkMeta[battleChunkIdentity(ref)] = { ref, data: entry.data };
+      }
       pruneBattleChunkMetaCache();
       try {
         deps.onBattleChunkMetaChanged?.();
@@ -1062,7 +1122,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     const needResync =
       shouldResyncForScopeMissingBaseline(latestSnapshot.players, message.players, ['x', 'y', 'z', 'dimension']) ||
       shouldResyncForScopeMissingBaseline(latestSnapshot.entities, message.entities, ['x', 'y', 'z', 'dimension']) ||
-      shouldResyncForScopeMissingBaseline(latestSnapshot.battleChunks, message.battleChunks, ['chunkX', 'chunkZ', 'dimension', 'colorRaw']);
+      battleChunkPatchNeedsBaseline(latestSnapshot.battleChunks, message.battleChunks);
     if (needResync) {
       requestResync('patch_missing_baseline');
     }
@@ -1071,7 +1131,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     latestSnapshot.players = applyScopePatchMap(latestSnapshot.players, message.players, ['x', 'y', 'z', 'dimension']);
     latestSnapshot.entities = applyScopePatchMap(latestSnapshot.entities, message.entities, ['x', 'y', 'z', 'dimension']);
     latestSnapshot.waypoints = applyScopePatchMap(latestSnapshot.waypoints, message.waypoints);
-    latestSnapshot.battleChunks = applyScopePatchMap(latestSnapshot.battleChunks, message.battleChunks, ['chunkX', 'chunkZ', 'dimension', 'colorRaw']);
+    latestSnapshot.battleChunks = applyBattleChunkPatch(latestSnapshot.battleChunks, message.battleChunks);
     latestSnapshot.lastSeenPlayers = applyScopePatchMap(
       latestSnapshot.lastSeenPlayers,
       message.lastSeenPlayers,
@@ -1495,8 +1555,9 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     requestTabHistory(missing.map((uuid) => ({ uuid })));
   }
 
-  function getBattleChunkMeta(chunkId: string) {
-    return latestBattleChunkMeta[String(chunkId || '')] || null;
+  function getBattleChunkMeta(ref: BattleChunkRef) {
+    const normalized = normalizeBattleChunkRef(ref);
+    return normalized ? latestBattleChunkMeta[battleChunkIdentity(normalized)]?.data || null : null;
   }
 
   function getStatus() {

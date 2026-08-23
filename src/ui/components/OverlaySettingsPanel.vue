@@ -83,9 +83,12 @@ type OverlayUiState = {
     RECONNECT_INTERVAL_MS: string;
     TARGET_DIMENSION: string;
     SHOW_CAPTURE_INFO: boolean;
-    SHOW_PLAYER_ICON: boolean;
-    SHOW_PLAYER_TEXT: boolean;
+    SHOW_ONLINE_PLAYER_ICON: boolean;
+    SHOW_ONLINE_PLAYER_TEXT: boolean;
     SHOW_LAST_SEEN_PLAYERS: boolean;
+    SHOW_OFFLINE_PLAYER_ICON: boolean;
+    SHOW_OFFLINE_PLAYER_TEXT: boolean;
+    SHOW_OFFLINE_PLAYER_TOOLTIP: boolean;
     SHOW_HORSE_TEXT: boolean;
     SHOW_HORSE_ENTITIES: boolean;
     SHOW_LABEL_TEAM_INFO: boolean;
@@ -765,15 +768,25 @@ function formatDimensionBucket(item: {
     </div>
 
     <div class="n-card">
-      <div class="n-subtitle">显示开关</div>
+      <div class="n-subtitle">玩家显示</div>
+      <div class="n-subtitle">在线玩家</div>
+      <label class="n-check"><input v-model="state.form.SHOW_ONLINE_PLAYER_ICON" @change="triggerAutoApply" id="nodemc-overlay-show-online-player-icon" type="checkbox" />显示图标（图标中心对准玩家坐标）</label>
+      <label class="n-check"><input v-model="state.form.SHOW_ONLINE_PLAYER_TEXT" @change="triggerAutoApply" id="nodemc-overlay-show-online-player-text" type="checkbox" />显示文字（仅文字时左端对准玩家坐标）</label>
+      <div class="n-subtitle">离线玩家</div>
+      <label class="n-check"><input v-model="state.form.SHOW_LAST_SEEN_PLAYERS" @change="triggerAutoApply" id="nodemc-overlay-show-last-seen" type="checkbox" />显示最后出现位置</label>
+      <label class="n-check"><input v-model="state.form.SHOW_OFFLINE_PLAYER_ICON" @change="triggerAutoApply" id="nodemc-overlay-show-offline-player-icon" type="checkbox" />显示图标</label>
+      <label class="n-check"><input v-model="state.form.SHOW_OFFLINE_PLAYER_TEXT" @change="triggerAutoApply" id="nodemc-overlay-show-offline-player-text" type="checkbox" />显示文字</label>
+      <label class="n-check"><input v-model="state.form.SHOW_OFFLINE_PLAYER_TOOLTIP" @change="triggerAutoApply" id="nodemc-overlay-show-offline-player-tooltip" type="checkbox" />悬停显示最后在线时间和坐标</label>
+    </div>
+
+    <div class="n-card">
+      <div class="n-subtitle">其他地图元素</div>
       <label class="n-check"><input v-model="state.form.SHOW_CAPTURE_INFO" @change="triggerAutoApply" id="nodemc-overlay-show-capture-info" type="checkbox" />显示插旗信息</label>
-      <label class="n-check"><input v-model="state.form.SHOW_PLAYER_ICON" @change="triggerAutoApply" id="nodemc-overlay-show-icon" type="checkbox" />显示玩家图标（图标中心对准玩家坐标）</label>
-      <label class="n-check"><input v-model="state.form.SHOW_PLAYER_TEXT" @change="triggerAutoApply" id="nodemc-overlay-show-text" type="checkbox" />显示玩家文字信息（仅文字时左端对准玩家坐标）</label>
-      <label class="n-check"><input v-model="state.form.SHOW_LAST_SEEN_PLAYERS" @change="triggerAutoApply" id="nodemc-overlay-show-last-seen" type="checkbox" />显示玩家最后出现位置和本地时间</label>
       <label class="n-check"><input v-model="state.form.SHOW_WAYPOINT_ICON" @change="triggerAutoApply" id="nodemc-overlay-show-waypoint-icon" type="checkbox" />显示报点图标（图标中心对准报点坐标）</label>
       <label class="n-check"><input v-model="state.form.SHOW_WAYPOINT_TEXT" @change="triggerAutoApply" id="nodemc-overlay-show-waypoint-text" type="checkbox" />显示报点文字（文字左端对准报点坐标，带浅色半透明背景）</label>
       <label class="n-check"><input v-model="state.form.SHOW_HORSE_ENTITIES" @change="triggerAutoApply" id="nodemc-overlay-show-horse-entities" type="checkbox" />是否显示马实体</label>
       <label class="n-check"><input v-model="state.form.SHOW_HORSE_TEXT" @change="triggerAutoApply" id="nodemc-overlay-show-horse-text" type="checkbox" />显示马文字信息</label>
+      <div class="n-subtitle">全局地图文字</div>
       <label class="n-check"><input v-model="state.form.SHOW_LABEL_TEAM_INFO" @change="triggerAutoApply" id="nodemc-overlay-show-team-info" type="checkbox" />地图文字显示阵营信息</label>
       <label class="n-check"><input v-model="state.form.SHOW_LABEL_TOWN_INFO" @change="triggerAutoApply" id="nodemc-overlay-show-town-info" type="checkbox" />地图文字显示城镇信息</label>
       <label class="n-check"><input v-model="state.form.SHOW_COORDS" @change="triggerAutoApply" id="nodemc-overlay-coords" type="checkbox" />显示坐标</label>

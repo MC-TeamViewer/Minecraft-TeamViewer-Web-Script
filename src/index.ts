@@ -492,7 +492,7 @@ import { createSettingsUi } from './ui/settingsUi';
       playersInSnapshot: snapshot && typeof snapshot.players === 'object' ? Object.keys(snapshot.players).length : 0,
       entitiesInSnapshot: snapshot && typeof snapshot.entities === 'object' ? Object.keys(snapshot.entities).length : 0,
       waypointsInSnapshot: snapshot && typeof snapshot.waypoints === 'object' ? Object.keys(snapshot.waypoints).length : 0,
-      battleChunksInSnapshot: snapshot && typeof snapshot.battleChunks === 'object' ? Object.keys(snapshot.battleChunks).length : 0,
+      battleChunksInSnapshot: snapshot && Array.isArray(snapshot.battleChunks) ? snapshot.battleChunks.length : 0,
       lastSeenPlayersInSnapshot: snapshot && typeof snapshot.lastSeenPlayers === 'object' ? Object.keys(snapshot.lastSeenPlayers).length : 0,
       tabReports: snapshot && snapshot.tabState && typeof snapshot.tabState.reports === 'object'
         ? Object.keys(snapshot.tabState.reports).length
@@ -553,7 +553,29 @@ import { createSettingsUi } from './ui/settingsUi';
     consumeScope(snapshot?.players, 'players');
     consumeScope(snapshot?.entities, 'entities');
     consumeScope(snapshot?.waypoints, 'waypoints');
-    consumeScope(snapshot?.battleChunks, 'battleChunks');
+    for (const entry of Array.isArray(snapshot?.battleChunks) ? snapshot.battleChunks : []) {
+      const dim = normalizeDimension(entry?.ref?.dimension);
+      if (!dim) {
+        missingDimension += 1;
+        continue;
+      }
+      totalWithDimension += 1;
+      const matchesTarget = !wantedDim || dim === wantedDim;
+      if (matchesTarget) matchingTarget += 1;
+      const existing = buckets.get(dim) || {
+        dimension: dim,
+        total: 0,
+        players: 0,
+        entities: 0,
+        waypoints: 0,
+        battleChunks: 0,
+        matchesTarget,
+      };
+      existing.total += 1;
+      existing.battleChunks += 1;
+      existing.matchesTarget = existing.matchesTarget || matchesTarget;
+      buckets.set(dim, existing);
+    }
 
     const dimensions = Array.from(buckets.values()).sort((a, b) => {
       if (a.matchesTarget !== b.matchesTarget) {
@@ -975,7 +997,7 @@ import { createSettingsUi } from './ui/settingsUi';
     resolvePlayerRelation: resolveWebPlayerRelation,
     getConfiguredTeamColor: (team) => getConfiguredTeamColor(team, CONFIG),
     getLocalPlayerMarks,
-    getBattleChunkMeta: (chunkId) => wsClient?.getBattleChunkMeta(chunkId),
+    getBattleChunkMeta: (ref) => wsClient?.getBattleChunkMeta(ref),
     getWsConnected: () => wsConnected,
     isDebugEnabled: () => isDebugPanelEnabled(),
     onCreateTacticalWaypoint: (payload) => {
@@ -1685,7 +1707,7 @@ import { createSettingsUi } from './ui/settingsUi';
           playerData,
           tabInfo,
           renderedTownText: tabInfo && typeof tabInfo.teamText === 'string' ? tabInfo.teamText : '',
-          showPlayerText: Boolean(CONFIG.SHOW_PLAYER_TEXT),
+          showPlayerText: Boolean(CONFIG.SHOW_ONLINE_PLAYER_TEXT),
           showTownInfo: Boolean(CONFIG.SHOW_LABEL_TOWN_INFO),
         };
       },
@@ -1847,7 +1869,7 @@ import { createSettingsUi } from './ui/settingsUi';
     wsClient = createWebMapWsClient({
       getConfig: () => CONFIG,
       isDebugEnabled: () => isDebugPanelEnabled(),
-      getVisibleBattleChunkIds: () => mapProjection.getVisibleBattleChunkIds(),
+      getVisibleBattleChunkRefs: () => mapProjection.getVisibleBattleChunkRefs(),
       onBattleChunkMetaChanged: () => {
         mapProjection.refreshBattleChunkDebugTooltips();
       },

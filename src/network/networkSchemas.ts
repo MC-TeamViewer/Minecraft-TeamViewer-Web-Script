@@ -81,9 +81,6 @@ export type WaypointData = {
 };
 
 export type BattleChunkData = {
-  chunkX: number;
-  chunkZ: number;
-  dimension: string;
   symbol?: string | null;
   markerType?: string | null;
   colorRaw: string;
@@ -96,6 +93,17 @@ export type BattleChunkData = {
   positionSampledAt?: number | null;
   alignmentSource?: string | null;
   reporterId?: string | null;
+};
+
+export type BattleChunkRef = {
+  dimension: string;
+  chunkX: number;
+  chunkZ: number;
+};
+
+export type BattleChunkEntry = {
+  ref: BattleChunkRef;
+  data: BattleChunkData;
 };
 
 export type LastSeenPlayerData = {
@@ -168,9 +176,6 @@ export const WAYPOINT_DATA_RELIABILITY: Record<string, boolean> = {
 };
 
 export const BATTLE_CHUNK_DATA_RELIABILITY: Record<string, boolean> = {
-  chunkX: true,
-  chunkZ: true,
-  dimension: true,
   symbol: true,
   markerType: true,
   colorRaw: true,
@@ -203,12 +208,6 @@ export type WaypointNode = {
   data?: WaypointData;
 } | WaypointData;
 
-export type BattleChunkNode = {
-  source?: string;
-  timestamp?: number;
-  data?: BattleChunkData;
-} | BattleChunkData;
-
 export type LastSeenPlayerNode = LastSeenPlayerData;
 
 export type TabHistoryEntryData = {
@@ -223,7 +222,7 @@ export type WebMapSnapshot = {
   players: Record<string, PlayerNode>;
   entities: Record<string, EntityNode>;
   waypoints: Record<string, WaypointNode>;
-  battleChunks: Record<string, BattleChunkNode>;
+  battleChunks: BattleChunkEntry[];
   lastSeenPlayers: Record<string, LastSeenPlayerNode>;
   playerMarks: Record<string, any>;
   tabState: { enabled: boolean; roomCode?: string; reports: Record<string, any>; groups: any[] };
@@ -265,7 +264,7 @@ export type SnapshotFullInboundPacket = {
   players?: Record<string, PlayerNode>;
   entities?: Record<string, EntityNode>;
   waypoints?: Record<string, WaypointNode>;
-  battleChunks?: Record<string, BattleChunkNode>;
+  battleChunks?: BattleChunkEntry[];
   lastSeenPlayers?: Record<string, LastSeenPlayerNode>;
   playerMarks?: Record<string, unknown>;
   tabState?: { enabled: boolean; roomCode?: string; reports: Record<string, any>; groups: any[] };
@@ -288,12 +287,17 @@ export type ScopePatch = {
   delete?: string[];
 };
 
+export type BattleChunkPatch = {
+  upsert?: Array<BattleChunkEntry & { clearFields?: string[] }>;
+  delete?: BattleChunkRef[];
+};
+
 export type PatchInboundPacket = {
   type: 'patch';
   players?: ScopePatch;
   entities?: ScopePatch;
   waypoints?: ScopePatch;
-  battleChunks?: ScopePatch;
+  battleChunks?: BattleChunkPatch;
   lastSeenPlayers?: ScopePatch;
   playerMarks?: ScopePatch;
   meta?: Record<string, unknown>;
@@ -303,7 +307,7 @@ export type PatchInboundPacket = {
 
 export type BattleChunkMetaSnapshotInboundPacket = {
   type: 'battle_chunk_meta_snapshot';
-  battleChunks?: Record<string, BattleChunkNode>;
+  battleChunks?: BattleChunkEntry[];
   [key: string]: unknown;
 };
 
@@ -326,7 +330,7 @@ export function createEmptyWebMapSnapshotModel(): WebMapSnapshot {
     players: {},
     entities: {},
     waypoints: {},
-    battleChunks: {},
+    battleChunks: [],
     lastSeenPlayers: {},
     playerMarks: {},
     tabState: { enabled: false, roomCode: '', reports: {}, groups: [] },
@@ -342,24 +346,6 @@ function createWebMapEnvelope(payload: WireEnvelope['payload']): WebMapOutboundP
     channel: WireChannel.WEB_MAP,
     payload,
   });
-}
-
-function parseBattleChunkSyntheticId(chunkId: string) {
-  const parts = String(chunkId || '').trim().split('|');
-  if (parts.length !== 3) {
-    return null;
-  }
-  const dimension = normalizeDimension(parts[0]) || '';
-  const chunkX = Number(parts[1]);
-  const chunkZ = Number(parts[2]);
-  if (!dimension || !Number.isFinite(chunkX) || !Number.isFinite(chunkZ)) {
-    return null;
-  }
-  return {
-    dimension,
-    chunkX: Math.trunc(chunkX),
-    chunkZ: Math.trunc(chunkZ),
-  };
 }
 
 export function buildWebMapHandshake(roomCode: string): WebMapOutboundPacket {
@@ -448,18 +434,17 @@ export function buildWebMapResyncRequest(reason = 'baseline_missing'): WebMapOut
   });
 }
 
-export function buildBattleChunkMetaRequest(chunkIds: string[]): WebMapOutboundPacket {
-  const battleChunks = Array.isArray(chunkIds)
-    ? chunkIds
-      .map((chunkId) => parseBattleChunkSyntheticId(chunkId))
-      .filter((item): item is NonNullable<ReturnType<typeof parseBattleChunkSyntheticId>> => Boolean(item))
-      .map((item) => ({
-        dimension: item.dimension,
+export function buildBattleChunkMetaRequest(refs: BattleChunkRef[]): WebMapOutboundPacket {
+  const battleChunks = Array.isArray(refs)
+    ? refs
+      .map((ref) => ({
+        dimension: normalizeDimension(ref?.dimension) || '',
         coord: {
-          chunkX: item.chunkX,
-          chunkZ: item.chunkZ,
+          chunkX: Math.trunc(Number(ref?.chunkX)),
+          chunkZ: Math.trunc(Number(ref?.chunkZ)),
         },
       }))
+      .filter((ref) => ref.dimension && Number.isFinite(ref.coord.chunkX) && Number.isFinite(ref.coord.chunkZ))
     : [];
   return createWebMapEnvelope({
     case: 'battleChunkMetaRequest',

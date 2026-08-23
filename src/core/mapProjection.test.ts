@@ -4,6 +4,9 @@ import { buildLastSeenMarkerContent } from './mapProjection';
 const playerId = '123e4567-e89b-42d3-a456-426614174000';
 
 function buildContent(overrides: Record<string, unknown> = {}) {
+  const { config: configOverrides, ...restOverrides } = overrides as {
+    config?: Record<string, unknown>;
+  };
   return buildLastSeenMarkerContent({
     playerId,
     data: {
@@ -28,13 +31,17 @@ function buildContent(overrides: Record<string, unknown> = {}) {
     config: {
       SHOW_LABEL_TEAM_INFO: true,
       SHOW_LABEL_TOWN_INFO: true,
+      SHOW_OFFLINE_PLAYER_ICON: true,
+      SHOW_OFFLINE_PLAYER_TEXT: true,
+      SHOW_OFFLINE_PLAYER_TOOLTIP: false,
+      ...configOverrides,
     },
     getConfiguredTeamColor: (team) => ({
       friendly: '#2563eb',
       enemy: '#dc2626',
       neutral: '#64748b',
     }[team] || '#64748b'),
-    ...overrides,
+    ...restOverrides,
   });
 }
 
@@ -71,5 +78,34 @@ describe('last seen marker presentation', () => {
     expect(marker.html).toContain('border:1px solid #f59e0b');
     expect(marker.html).not.toContain('[利雅得]');
     expect(marker.tooltip).not.toContain('历史 Tab 城镇:');
+  });
+
+  it('renders offline icons and labels independently', () => {
+    const iconOnly = buildContent({
+      config: { SHOW_OFFLINE_PLAYER_ICON: true, SHOW_OFFLINE_PLAYER_TEXT: false },
+    });
+    const textOnly = buildContent({
+      config: { SHOW_OFFLINE_PLAYER_ICON: false, SHOW_OFFLINE_PLAYER_TEXT: true },
+    });
+    const hidden = buildContent({
+      config: { SHOW_OFFLINE_PLAYER_ICON: false, SHOW_OFFLINE_PLAYER_TEXT: false },
+    });
+
+    expect(iconOnly.html).toContain('<span class="n-icon"');
+    expect(iconOnly.html).not.toContain('[最后出现]');
+    expect(textOnly.html).not.toContain('<span class="n-icon"');
+    expect(textOnly.html).toContain('data-align="left-anchor"');
+    expect(hidden.html).toBe('');
+  });
+
+  it('only enables the offline tooltip interaction when configured', () => {
+    const marker = buildContent({
+      config: { SHOW_OFFLINE_PLAYER_TOOLTIP: true },
+    });
+
+    expect(marker.tooltipEnabled).toBe(true);
+    expect(marker.html).toContain('nodemc-last-seen-anchor is-tooltip-enabled');
+    expect(marker.tooltip).toContain('最后在线:');
+    expect(marker.tooltip).toContain('坐标: 120, 64, -80');
   });
 });

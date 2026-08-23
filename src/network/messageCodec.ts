@@ -42,46 +42,34 @@ function toScopePatch(scope: ScopePatch | undefined) {
   return { upsert, delete: deleteIds };
 }
 
-function buildBattleChunkSyntheticId(dimension: unknown, chunkX: unknown, chunkZ: unknown) {
-  const dim = String(dimension || '').trim();
-  const x = Number(chunkX);
-  const z = Number(chunkZ);
-  if (!dim || !Number.isFinite(x) || !Number.isFinite(z)) {
-    return null;
-  }
-  return `${dim}|${Math.trunc(x)}|${Math.trunc(z)}`;
-}
-
-function toBattleChunkLocalData(ref: any, value: any) {
+function toBattleChunkEntry(ref: any, value: any) {
   const dimension = String(ref?.dimension || '').trim();
   const chunkX = Number(ref?.coord?.chunkX);
   const chunkZ = Number(ref?.coord?.chunkZ);
-  const syntheticId = buildBattleChunkSyntheticId(dimension, chunkX, chunkZ);
-  if (!syntheticId) {
+  if (!dimension || !Number.isFinite(chunkX) || !Number.isFinite(chunkZ)) {
     return null;
   }
   return {
-    id: syntheticId,
-    data: {
-      ...(value && typeof value === 'object' ? value : {}),
+    ref: {
       dimension,
       chunkX: Math.trunc(chunkX),
       chunkZ: Math.trunc(chunkZ),
     },
+    data: value && typeof value === 'object' ? { ...value } : {},
   };
 }
 
 function decodeBattleChunkSnapshot(entries: any) {
-  const mapped: Record<string, unknown> = {};
+  const mapped: Array<NonNullable<ReturnType<typeof toBattleChunkEntry>>> = [];
   if (!Array.isArray(entries)) {
-    return mapped;
+    return [];
   }
   for (const entry of entries) {
-    const local = toBattleChunkLocalData(entry?.ref, entry?.data);
+    const local = toBattleChunkEntry(entry?.ref, entry?.data);
     if (!local) {
       continue;
     }
-    mapped[local.id] = local.data;
+    mapped.push(local);
   }
   return mapped;
 }
@@ -90,29 +78,29 @@ function decodeBattleChunkPatch(scope: any) {
   if (!scope || typeof scope !== 'object') {
     return undefined;
   }
-  const upsert: Record<string, unknown> = {};
+  const upsert = [];
   for (const entry of Array.isArray(scope.upsert) ? scope.upsert : []) {
-    const local = toBattleChunkLocalData(entry?.ref, entry?.data);
+    const local = toBattleChunkEntry(entry?.ref, entry?.data);
     if (!local) {
       continue;
     }
-    for (const fieldName of Array.isArray(entry?.clearFields) ? entry.clearFields : []) {
-      if (typeof fieldName === 'string' && fieldName) {
-        local.data[fieldName] = null;
-      }
-    }
-    upsert[local.id] = local.data;
+    upsert.push({
+      ...local,
+      clearFields: Array.isArray(entry?.clearFields)
+        ? entry.clearFields.filter((field: unknown) => typeof field === 'string' && field)
+        : [],
+    });
   }
 
-  const deleteIds = (Array.isArray(scope.delete) ? scope.delete : [])
-    .map((item) => toBattleChunkLocalData(item, {}))
-    .filter((item): item is { id: string; data: Record<string, unknown> } => Boolean(item))
-    .map((item) => item.id);
+  const deleteRefs = (Array.isArray(scope.delete) ? scope.delete : [])
+    .map((item) => toBattleChunkEntry(item, {}))
+    .filter((item): item is NonNullable<ReturnType<typeof toBattleChunkEntry>> => Boolean(item))
+    .map((item) => item.ref);
 
-  if (!Object.keys(upsert).length && !deleteIds.length) {
+  if (!upsert.length && !deleteRefs.length) {
     return undefined;
   }
-  return { upsert, delete: deleteIds };
+  return { upsert, delete: deleteRefs };
 }
 
 function decodeWebMapAck(message: any): WebMapInboundPacket | null {

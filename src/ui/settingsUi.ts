@@ -254,9 +254,12 @@ type OverlayFormState = {
   RECONNECT_INTERVAL_MS: string;
   TARGET_DIMENSION: string;
   SHOW_CAPTURE_INFO: boolean;
-  SHOW_PLAYER_ICON: boolean;
-  SHOW_PLAYER_TEXT: boolean;
+  SHOW_ONLINE_PLAYER_ICON: boolean;
+  SHOW_ONLINE_PLAYER_TEXT: boolean;
   SHOW_LAST_SEEN_PLAYERS: boolean;
+  SHOW_OFFLINE_PLAYER_ICON: boolean;
+  SHOW_OFFLINE_PLAYER_TEXT: boolean;
+  SHOW_OFFLINE_PLAYER_TOOLTIP: boolean;
   SHOW_HORSE_TEXT: boolean;
   SHOW_HORSE_ENTITIES: boolean;
   SHOW_LABEL_TEAM_INFO: boolean;
@@ -305,9 +308,12 @@ function createDefaultFormState(): OverlayFormState {
     RECONNECT_INTERVAL_MS: '1000',
     TARGET_DIMENSION: 'minecraft:overworld',
     SHOW_CAPTURE_INFO: true,
-    SHOW_PLAYER_ICON: true,
-    SHOW_PLAYER_TEXT: true,
+    SHOW_ONLINE_PLAYER_ICON: true,
+    SHOW_ONLINE_PLAYER_TEXT: true,
     SHOW_LAST_SEEN_PLAYERS: false,
+    SHOW_OFFLINE_PLAYER_ICON: true,
+    SHOW_OFFLINE_PLAYER_TEXT: true,
+    SHOW_OFFLINE_PLAYER_TOOLTIP: false,
     SHOW_HORSE_TEXT: true,
     SHOW_HORSE_ENTITIES: true,
     SHOW_LABEL_TEAM_INFO: true,
@@ -883,9 +889,12 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     state.overview.roomCode = state.form.ROOM_CODE || 'default';
     state.overview.targetDimension = state.form.TARGET_DIMENSION || 'minecraft:overworld';
     state.form.SHOW_CAPTURE_INFO = Boolean(config.SHOW_CAPTURE_INFO);
-    state.form.SHOW_PLAYER_ICON = Boolean(config.SHOW_PLAYER_ICON);
-    state.form.SHOW_PLAYER_TEXT = Boolean(config.SHOW_PLAYER_TEXT);
+    state.form.SHOW_ONLINE_PLAYER_ICON = Boolean(config.SHOW_ONLINE_PLAYER_ICON);
+    state.form.SHOW_ONLINE_PLAYER_TEXT = Boolean(config.SHOW_ONLINE_PLAYER_TEXT);
     state.form.SHOW_LAST_SEEN_PLAYERS = Boolean(config.SHOW_LAST_SEEN_PLAYERS);
+    state.form.SHOW_OFFLINE_PLAYER_ICON = Boolean(config.SHOW_OFFLINE_PLAYER_ICON);
+    state.form.SHOW_OFFLINE_PLAYER_TEXT = Boolean(config.SHOW_OFFLINE_PLAYER_TEXT);
+    state.form.SHOW_OFFLINE_PLAYER_TOOLTIP = Boolean(config.SHOW_OFFLINE_PLAYER_TOOLTIP);
     state.form.SHOW_HORSE_TEXT = Boolean(config.SHOW_HORSE_TEXT);
     state.form.SHOW_HORSE_ENTITIES = Boolean(config.SHOW_HORSE_ENTITIES);
     state.form.SHOW_LABEL_TEAM_INFO = Boolean(config.SHOW_LABEL_TEAM_INFO);
@@ -940,9 +949,12 @@ export function createSettingsUi(deps: SettingsUiDeps) {
       RECONNECT_INTERVAL_MS: state.form.RECONNECT_INTERVAL_MS || config.RECONNECT_INTERVAL_MS,
       TARGET_DIMENSION: state.form.TARGET_DIMENSION || config.TARGET_DIMENSION,
       SHOW_CAPTURE_INFO: state.form.SHOW_CAPTURE_INFO,
-      SHOW_PLAYER_ICON: state.form.SHOW_PLAYER_ICON,
-      SHOW_PLAYER_TEXT: state.form.SHOW_PLAYER_TEXT,
+      SHOW_ONLINE_PLAYER_ICON: state.form.SHOW_ONLINE_PLAYER_ICON,
+      SHOW_ONLINE_PLAYER_TEXT: state.form.SHOW_ONLINE_PLAYER_TEXT,
       SHOW_LAST_SEEN_PLAYERS: state.form.SHOW_LAST_SEEN_PLAYERS,
+      SHOW_OFFLINE_PLAYER_ICON: state.form.SHOW_OFFLINE_PLAYER_ICON,
+      SHOW_OFFLINE_PLAYER_TEXT: state.form.SHOW_OFFLINE_PLAYER_TEXT,
+      SHOW_OFFLINE_PLAYER_TOOLTIP: state.form.SHOW_OFFLINE_PLAYER_TOOLTIP,
       SHOW_HORSE_TEXT: state.form.SHOW_HORSE_TEXT,
       SHOW_HORSE_ENTITIES: state.form.SHOW_HORSE_ENTITIES,
       SHOW_LABEL_TEAM_INFO: state.form.SHOW_LABEL_TEAM_INFO,

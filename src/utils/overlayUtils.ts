@@ -121,18 +121,29 @@ export function sanitizeConfig(candidate: Record<string, unknown> | null | undef
     next.TARGET_DIMENSION = candidate.TARGET_DIMENSION.trim();
   }
 
-  next.SHOW_PLAYER_ICON = candidate.SHOW_PLAYER_ICON === undefined
-    ? DEFAULT_CONFIG.SHOW_PLAYER_ICON
-    : Boolean(candidate.SHOW_PLAYER_ICON);
+  const legacyPlayerIcon = candidate.SHOW_PLAYER_ICON;
+  next.SHOW_ONLINE_PLAYER_ICON = candidate.SHOW_ONLINE_PLAYER_ICON === undefined
+    ? (legacyPlayerIcon === undefined ? DEFAULT_CONFIG.SHOW_ONLINE_PLAYER_ICON : Boolean(legacyPlayerIcon))
+    : Boolean(candidate.SHOW_ONLINE_PLAYER_ICON);
+  next.SHOW_OFFLINE_PLAYER_ICON = candidate.SHOW_OFFLINE_PLAYER_ICON === undefined
+    ? (legacyPlayerIcon === undefined ? DEFAULT_CONFIG.SHOW_OFFLINE_PLAYER_ICON : Boolean(legacyPlayerIcon))
+    : Boolean(candidate.SHOW_OFFLINE_PLAYER_ICON);
   next.SHOW_CAPTURE_INFO = candidate.SHOW_CAPTURE_INFO === undefined
     ? DEFAULT_CONFIG.SHOW_CAPTURE_INFO
     : Boolean(candidate.SHOW_CAPTURE_INFO);
-  next.SHOW_PLAYER_TEXT = candidate.SHOW_PLAYER_TEXT === undefined
-    ? DEFAULT_CONFIG.SHOW_PLAYER_TEXT
-    : Boolean(candidate.SHOW_PLAYER_TEXT);
+  const legacyPlayerText = candidate.SHOW_PLAYER_TEXT;
+  next.SHOW_ONLINE_PLAYER_TEXT = candidate.SHOW_ONLINE_PLAYER_TEXT === undefined
+    ? (legacyPlayerText === undefined ? DEFAULT_CONFIG.SHOW_ONLINE_PLAYER_TEXT : Boolean(legacyPlayerText))
+    : Boolean(candidate.SHOW_ONLINE_PLAYER_TEXT);
+  next.SHOW_OFFLINE_PLAYER_TEXT = candidate.SHOW_OFFLINE_PLAYER_TEXT === undefined
+    ? (legacyPlayerText === undefined ? DEFAULT_CONFIG.SHOW_OFFLINE_PLAYER_TEXT : Boolean(legacyPlayerText))
+    : Boolean(candidate.SHOW_OFFLINE_PLAYER_TEXT);
   next.SHOW_LAST_SEEN_PLAYERS = candidate.SHOW_LAST_SEEN_PLAYERS === undefined
     ? DEFAULT_CONFIG.SHOW_LAST_SEEN_PLAYERS
     : Boolean(candidate.SHOW_LAST_SEEN_PLAYERS);
+  next.SHOW_OFFLINE_PLAYER_TOOLTIP = candidate.SHOW_OFFLINE_PLAYER_TOOLTIP === undefined
+    ? DEFAULT_CONFIG.SHOW_OFFLINE_PLAYER_TOOLTIP
+    : Boolean(candidate.SHOW_OFFLINE_PLAYER_TOOLTIP);
   next.SHOW_HORSE_TEXT = candidate.SHOW_HORSE_TEXT === undefined
     ? DEFAULT_CONFIG.SHOW_HORSE_TEXT
     : Boolean(candidate.SHOW_HORSE_TEXT);

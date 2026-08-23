@@ -7,6 +7,8 @@ import {
   readNumber,
 } from '../utils/overlayUtils';
 import { mergeSnapshotChangeSets, type SnapshotChangeSet } from '../network/wsClient';
+import type { BattleChunkRef } from '../network/networkSchemas';
+import { battleChunkIdentity, indexBattleChunkEntries, normalizeBattleChunkRef } from '../network/battleChunks';
 
 function escapeHtml(raw: unknown) {
   return String(raw || '').replace(/[&<>"']/g, (ch) => ({
@@ -45,6 +47,9 @@ export function buildLastSeenMarkerContent(options: {
   const label = escapeHtml(lastSeenLocal);
   const townText = String(tabInfo?.teamText || '').trim();
   const hasHistoricalTab = Boolean(tabInfo);
+  const showIcon = Boolean(config.SHOW_OFFLINE_PLAYER_ICON);
+  const showText = Boolean(config.SHOW_OFFLINE_PLAYER_TEXT);
+  const tooltipEnabled = Boolean(config.SHOW_OFFLINE_PLAYER_TOOLTIP);
   const tooltip = [
     `<strong>${name}</strong>`,
     `最后在线: ${escapeHtml(lastSeenLocal)}`,
@@ -56,12 +61,25 @@ export function buildLastSeenMarkerContent(options: {
     `坐标: ${Math.round(data.x)}, ${Math.round(data.y)}, ${Math.round(data.z)}`,
   ].join('<br>');
 
+  if (!showIcon && !showText) {
+    return { html: '', tooltip, tooltipEnabled };
+  }
+
+  const anchorClass = `nodemc-player-anchor nodemc-last-seen-anchor${tooltipEnabled ? ' is-tooltip-enabled' : ''}`;
+  const textAlign = showIcon ? 'with-icon' : 'left-anchor';
+  const textOffset = showIcon ? 14 : 0;
+
   if (!hasHistoricalTab) {
     return {
       tooltip,
-      html: `<div class="nodemc-player-anchor" style="opacity:.62">`
-        + `<span class="n-icon" style="background:#6b7280;color:#fff;border:1px solid #f59e0b;width:10px;height:10px;line-height:10px"></span>`
-        + `<span class="n-label" style="left:14px;border-color:#f59e0b;background:rgba(31,41,55,.82);color:#fef3c7;font-size:11px">[最后出现] ${name} ${label}</span>`
+      tooltipEnabled,
+      html: `<div class="${anchorClass}" style="opacity:.62">`
+        + (showIcon
+          ? `<span class="n-icon" style="background:#6b7280;color:#fff;border:1px solid #f59e0b;width:10px;height:10px;line-height:10px"></span>`
+          : '')
+        + (showText
+          ? `<span class="n-label" data-align="${textAlign}" style="left:${textOffset}px;border-color:#f59e0b;background:rgba(31,41,55,.82);color:#fef3c7;font-size:11px">[最后出现] ${name} ${label}</span>`
+          : '')
         + `</div>`,
     };
   }
@@ -80,9 +98,14 @@ export function buildLastSeenMarkerContent(options: {
 
   return {
     tooltip,
-    html: `<div class="nodemc-player-anchor" style="opacity:.62">`
-      + `<span class="n-icon" style="background:${color};color:#fff;border:1px dashed ${color};width:10px;height:10px;line-height:10px;box-shadow:0 0 0 2px ${color}55"></span>`
-      + `<span class="n-label" style="left:14px;border:1px dashed ${color};background:${color}26;color:#fff;font-size:11px">[最后出现]${teamHtml}${townHtml}${noteHtml} ${name} ${label}</span>`
+    tooltipEnabled,
+    html: `<div class="${anchorClass}" style="opacity:.62">`
+      + (showIcon
+        ? `<span class="n-icon" style="background:${color};color:#fff;border:1px dashed ${color};width:10px;height:10px;line-height:10px;box-shadow:0 0 0 2px ${color}55"></span>`
+        : '')
+      + (showText
+        ? `<span class="n-label" data-align="${textAlign}" style="left:${textOffset}px;border:1px dashed ${color};background:${color}26;color:#fff;font-size:11px">[最后出现]${teamHtml}${townHtml}${noteHtml} ${name} ${label}</span>`
+        : '')
       + `</div>`,
   };
 }
@@ -95,7 +118,7 @@ type MapProjectionDeps = {
   resolvePlayerRelation: (playerId: string, playerName: string, tabInfo: any) => any;
   getConfiguredTeamColor: (team: string) => string;
   getLocalPlayerMarks: () => Record<string, any>;
-  getBattleChunkMeta?: (chunkId: string) => any;
+  getBattleChunkMeta?: (ref: BattleChunkRef) => any;
   getWsConnected: () => boolean;
   onCreateTacticalWaypoint?: (payload: {
     x: number;
@@ -151,7 +174,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
   const lastSeenMarkersById = new Map<string, any>();
   const lastSeenGeometryMemoById = new Map<string, string>();
   const lastSeenRenderMemoById = new Map<string, string>();
-  const lastSeenContentMemoById = new Map<string, { key: string; html: string; tooltip: string }>();
+  const lastSeenContentMemoById = new Map<string, { key: string; html: string; tooltip: string; tooltipEnabled: boolean }>();
   const onlineIdentitiesByPlayerKey = new Map<string, Set<string>>();
   const onlineIdentityRefCount = new Map<string, number>();
   const playerKeysByIdentity = new Map<string, Set<string>>();
@@ -336,8 +359,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
 
   const MAP_HOVER_BLOCK_CLASS = 'nodemc-map-hover-popup-blocked';
   const MAP_HOVER_BLOCK_STYLE = `
-.${MAP_HOVER_BLOCK_CLASS} .leaflet-tooltip-pane,
-.${MAP_HOVER_BLOCK_CLASS} .leaflet-tooltip,
+.${MAP_HOVER_BLOCK_CLASS} .leaflet-tooltip:not(.nodemc-offline-player-tooltip),
 .${MAP_HOVER_BLOCK_CLASS} .leaflet-popup-pane,
 .${MAP_HOVER_BLOCK_CLASS} .leaflet-popup {
   display: none !important;
@@ -1401,7 +1423,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
 
   function buildBattleChunkTooltip(chunkId: string, payload: any) {
     const metaPayload = typeof deps.getBattleChunkMeta === 'function'
-      ? deps.getBattleChunkMeta(chunkId)
+      ? deps.getBattleChunkMeta(payload?.ref)
       : null;
     const effectivePayload = metaPayload && typeof metaPayload === 'object'
       ? { ...payload, ...metaPayload }
@@ -1764,8 +1786,8 @@ export function createMapProjection(deps: MapProjectionDeps) {
     const isArmorStandPair = markerKind === 'armor-stand-pair';
     const team = mark ? normalizeTeam(mark.team) : 'neutral';
     const color = mark ? normalizeColor(mark.color, deps.getConfiguredTeamColor(team)) : deps.getConfiguredTeamColor(team);
-    const showIcon = isArmorStandPair ? true : Boolean(CONFIG.SHOW_PLAYER_ICON);
-    const showText = isHorse ? Boolean(CONFIG.SHOW_HORSE_TEXT) : (isArmorStandPair ? true : Boolean(CONFIG.SHOW_PLAYER_TEXT));
+    const showIcon = isArmorStandPair ? true : Boolean(CONFIG.SHOW_ONLINE_PLAYER_ICON);
+    const showText = isHorse ? Boolean(CONFIG.SHOW_HORSE_TEXT) : (isArmorStandPair ? true : Boolean(CONFIG.SHOW_ONLINE_PLAYER_TEXT));
     if (!showIcon && !showText) {
       return '';
     }
@@ -1936,6 +1958,20 @@ export function createMapProjection(deps: MapProjectionDeps) {
     }
   }
 
+  function syncLastSeenMarkerTooltip(marker: any, tooltip: string, tooltipEnabled: boolean) {
+    if (tooltipEnabled) {
+      marker.bindTooltip(tooltip, {
+        direction: 'top',
+        opacity: 0.95,
+        className: 'nodemc-offline-player-tooltip',
+      });
+      return;
+    }
+    if (typeof marker.unbindTooltip === 'function') {
+      marker.unbindTooltip();
+    }
+  }
+
   function upsertLastSeenMarker(map: any, playerId: string, data: any) {
     const latLng = worldToLatLng(map, data.x, data.z);
     const contentKey = String(JSON.stringify([
@@ -1956,6 +1992,9 @@ export function createMapProjection(deps: MapProjectionDeps) {
       data.relation?.label,
       CONFIG.SHOW_LABEL_TEAM_INFO,
       CONFIG.SHOW_LABEL_TOWN_INFO,
+      CONFIG.SHOW_OFFLINE_PLAYER_ICON,
+      CONFIG.SHOW_OFFLINE_PLAYER_TEXT,
+      CONFIG.SHOW_OFFLINE_PLAYER_TOOLTIP,
     ], (_, value) => typeof value === 'bigint' ? value.toString() : value));
     let content = lastSeenContentMemoById.get(playerId);
     if (!content || content.key !== contentKey) {
@@ -1970,10 +2009,14 @@ export function createMapProjection(deps: MapProjectionDeps) {
       content = { key: contentKey, ...built };
       lastSeenContentMemoById.set(playerId, content);
     }
-    const { html, tooltip } = content;
-    const geometryMemo = buildLatLngMemo(latLng);
-    const visualMemo = buildMarkerVisualMemo(500, html + tooltip);
+    const { html, tooltip, tooltipEnabled } = content;
     const existing = lastSeenMarkersById.get(playerId);
+    if (!html) {
+      if (existing) removeLastSeenMarker(playerId);
+      return;
+    }
+    const geometryMemo = buildLatLngMemo(latLng);
+    const visualMemo = buildMarkerVisualMemo(500, `${html}|${tooltipEnabled ? tooltip : ''}|${tooltipEnabled}`);
 
     if (existing) {
       try {
@@ -1982,7 +2025,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
         }
         if (lastSeenRenderMemoById.get(playerId) !== visualMemo) {
           existing.setIcon(leafletRef.divIcon({ className: '', html, iconSize: [0, 0], iconAnchor: [0, 0] }));
-          existing.bindTooltip(tooltip, { direction: 'top', opacity: 0.95 });
+          syncLastSeenMarkerTooltip(existing, tooltip, tooltipEnabled);
         }
         lastSeenGeometryMemoById.set(playerId, geometryMemo);
         lastSeenRenderMemoById.set(playerId, visualMemo);
@@ -1998,7 +2041,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
       interactive: true,
       keyboard: false,
     });
-    marker.bindTooltip(tooltip, { direction: 'top', opacity: 0.95 });
+    syncLastSeenMarkerTooltip(marker, tooltip, tooltipEnabled);
     marker.addTo(map);
     lastSeenMarkersById.set(playerId, marker);
     lastSeenGeometryMemoById.set(playerId, geometryMemo);
@@ -2321,7 +2364,8 @@ export function createMapProjection(deps: MapProjectionDeps) {
     waypointRenderMemoById.set(waypointId, visualMemo);
   }
 
-  function upsertBattleChunk(map: any, chunkId: string, payload: any) {
+  function upsertBattleChunk(map: any, ref: BattleChunkRef, payload: any) {
+    const chunkId = battleChunkIdentity(ref);
     if (!payload || typeof payload !== 'object' || !Boolean(CONFIG.SHOW_BATTLE_CHUNK_LAYER)) {
       const existing = battleChunkLayersById.get(chunkId);
       if (existing) {
@@ -2672,21 +2716,23 @@ export function createMapProjection(deps: MapProjectionDeps) {
 
     const battleChunks = snapshot && typeof snapshot === 'object' ? snapshot.battleChunks : null;
     const nextBattleChunkIds = new Set<string>();
-    if (battleChunks && typeof battleChunks === 'object' && Boolean(CONFIG.SHOW_BATTLE_CHUNK_LAYER)) {
-      for (const [chunkId, rawNode] of Object.entries(battleChunks)) {
-        if (!rawNode || typeof rawNode !== 'object') continue;
-        const data = (rawNode as any).data && typeof (rawNode as any).data === 'object' ? (rawNode as any).data : rawNode;
-        const dim = normalizeDimension((data as any).dimension);
+    if (Array.isArray(battleChunks) && Boolean(CONFIG.SHOW_BATTLE_CHUNK_LAYER)) {
+      for (const entry of battleChunks) {
+        const ref = normalizeBattleChunkRef(entry?.ref);
+        const data = entry?.data;
+        if (!ref || !data || typeof data !== 'object') continue;
+        const dim = normalizeDimension(ref.dimension);
         if (wantedDim && dim !== wantedDim) continue;
 
-        const chunkX = readNumber((data as any).chunkX);
-        const chunkZ = readNumber((data as any).chunkZ);
+        const chunkX = readNumber(ref.chunkX);
+        const chunkZ = readNumber(ref.chunkZ);
         if (chunkX === null || chunkZ === null) continue;
         const symbol = String((data as any).symbol || '').trim();
         if (symbol === '┼') continue;
 
-        nextBattleChunkIds.add(String(chunkId));
-        upsertBattleChunk(map, String(chunkId), {
+        nextBattleChunkIds.add(battleChunkIdentity(ref));
+        upsertBattleChunk(map, ref, {
+          ref,
           chunkX,
           chunkZ,
           dimension: dim,
@@ -2907,25 +2953,28 @@ export function createMapProjection(deps: MapProjectionDeps) {
       return;
     }
     const battleChunks = snapshot && typeof snapshot === 'object' ? snapshot.battleChunks : null;
-    for (const chunkId of changeSet.deleteIds.battleChunks) {
-      removeBattleChunkById(String(chunkId));
+    const indexed = indexBattleChunkEntries(Array.isArray(battleChunks) ? battleChunks : []);
+    for (const ref of changeSet.deleteIds.battleChunks) {
+      removeBattleChunkById(battleChunkIdentity(ref));
     }
-    for (const chunkId of changeSet.upsertIds.battleChunks) {
-      const rawNode = battleChunks && typeof battleChunks === 'object' ? (battleChunks as Record<string, any>)[chunkId] : null;
-      if (!rawNode || typeof rawNode !== 'object') {
-        removeBattleChunkById(String(chunkId));
+    for (const ref of changeSet.upsertIds.battleChunks) {
+      const chunkId = battleChunkIdentity(ref);
+      const entry = indexed.get(chunkId);
+      if (!entry) {
+        removeBattleChunkById(chunkId);
         continue;
       }
-      const data = (rawNode as any).data && typeof (rawNode as any).data === 'object' ? (rawNode as any).data : rawNode;
-      const dim = normalizeDimension((data as any).dimension);
-      const chunkX = readNumber((data as any).chunkX);
-      const chunkZ = readNumber((data as any).chunkZ);
+      const data = entry.data;
+      const dim = normalizeDimension(entry.ref.dimension);
+      const chunkX = readNumber(entry.ref.chunkX);
+      const chunkZ = readNumber(entry.ref.chunkZ);
       const symbol = String((data as any).symbol || '').trim();
       if ((wantedDim && dim !== wantedDim) || chunkX === null || chunkZ === null || symbol === '┼') {
-        removeBattleChunkById(String(chunkId));
+        removeBattleChunkById(chunkId);
         continue;
       }
-      upsertBattleChunk(map, String(chunkId), {
+      upsertBattleChunk(map, entry.ref, {
+        ref: entry.ref,
         chunkX,
         chunkZ,
         dimension: dim,
@@ -3137,7 +3186,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     }
   }
 
-  function getVisibleBattleChunkIds() {
+  function getVisibleBattleChunkRefs() {
     const map = capturedMap || findMapByDom();
     const centerWorld = map && typeof map.getCenter === 'function'
       ? latLngToWorld(map, map.getCenter())
@@ -3146,6 +3195,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     const centerChunkZ = centerWorld ? centerWorld.z / 16 : 0;
     return Array.from(battleChunkPayloadById.entries())
       .map(([chunkId, payload]) => {
+        const ref = normalizeBattleChunkRef((payload as any)?.ref);
         const chunkX = readNumber((payload as any)?.chunkX);
         const chunkZ = readNumber((payload as any)?.chunkZ);
         const distance = chunkX === null || chunkZ === null || !centerWorld
@@ -3153,6 +3203,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
           : Math.pow(chunkX - centerChunkX, 2) + Math.pow(chunkZ - centerChunkZ, 2);
         return {
           chunkId,
+          ref,
           distance,
         };
       })
@@ -3162,7 +3213,8 @@ export function createMapProjection(deps: MapProjectionDeps) {
         }
         return a.chunkId.localeCompare(b.chunkId);
       })
-      .map((item) => item.chunkId);
+      .map((item) => item.ref)
+      .filter((ref): ref is BattleChunkRef => Boolean(ref));
   }
 
   function getDebugState() {
@@ -3277,7 +3329,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     applyLatestSnapshotIfPossible,
     focusOnWorldPosition,
     getCounts,
-    getVisibleBattleChunkIds,
+    getVisibleBattleChunkRefs,
     getDebugState,
     refreshBattleChunkDebugTooltips,
     cleanup,

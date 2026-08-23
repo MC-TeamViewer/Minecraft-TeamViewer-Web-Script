@@ -1555,6 +1555,10 @@ export const BattleChunkCoordSchema: GenMessage<BattleChunkCoord> = /*@__PURE__*
  */
 export type BattleChunkRef = Message<"teamviewer.v1.BattleChunkRef"> & {
   /**
+   * Stable structured identity for a battle chunk. Consumers may derive a
+   * private lookup key from these fields, but must not expose that synthetic
+   * key as part of snapshots, patches, APIs, or protocol 0.7.1 digests.
+   *
    * @generated from field: string dimension = 1;
    */
   dimension: string;
@@ -1649,6 +1653,9 @@ export const BattleChunkValueSchema: GenMessage<BattleChunkValue> = /*@__PURE__*
  */
 export type BattleChunkEntry = Message<"teamviewer.v1.BattleChunkEntry"> & {
   /**
+   * Public battle-chunk state is represented as { ref, data }. Identity
+   * fields belong only to ref and are not duplicated inside data.
+   *
    * @generated from field: teamviewer.v1.BattleChunkRef ref = 1;
    */
   ref?: BattleChunkRef;
@@ -3114,6 +3121,11 @@ export type Digest = Message<"teamviewer.v1.Digest"> & {
   waypoints: string;
 
   /**
+   * The battle-chunk digest contract is selected by the negotiated protocol
+   * version. Before 0.7.1 it uses the legacy keyed projection. Starting with
+   * 0.7.1 it hashes sorted {ref,data} entries without a synthetic key prefix.
+   * See README.md for the canonicalization rules and compatibility vectors.
+   *
    * @generated from field: optional string battle_chunks = 4;
    */
   battleChunks?: string;

@@ -989,6 +989,11 @@ export const OVERLAY_STYLE_TEXT = `
   .nodemc-player-anchor .n-label[data-align="left-anchor"] {
     left: 0;
   }
+  .nodemc-last-seen-anchor.is-tooltip-enabled .n-icon,
+  .nodemc-last-seen-anchor.is-tooltip-enabled .n-label {
+    pointer-events: auto;
+    cursor: help;
+  }
   .nodemc-player-anchor .n-team {
     font-weight: 700;
   }
