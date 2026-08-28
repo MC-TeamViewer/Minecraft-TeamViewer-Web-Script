@@ -39,6 +39,10 @@ export type PlayerData = {
   isRiding?: boolean;
   width?: number;
   height?: number;
+  positionSourceId?: string | null;
+  positionSourceKind?: number | string | null;
+  positionSourceDisplayName?: string | null;
+  positionResolution?: number | null;
 };
 
 export type EntityData = {

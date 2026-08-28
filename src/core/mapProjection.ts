@@ -30,6 +30,25 @@ function formatLocalTimestamp(value: unknown) {
   }
 }
 
+export function formatPlayerPositionSource(data: Record<string, any>) {
+  const rawKind = data?.positionSourceKind;
+  const normalizedKind = typeof rawKind === 'string' ? rawKind.trim().toUpperCase() : rawKind;
+  const sourceName = String(data?.positionSourceDisplayName || data?.positionSourceId || '').trim();
+  let kindLabel = '';
+  if (normalizedKind === 1 || normalizedKind === 'SELF_REPORT'
+    || normalizedKind === 'PLAYER_POSITION_SOURCE_KIND_SELF_REPORT') {
+    kindLabel = '本人自报';
+  } else if (normalizedKind === 2 || normalizedKind === 'PLAYER_REPORT'
+    || normalizedKind === 'PLAYER_POSITION_SOURCE_KIND_PLAYER_REPORT') {
+    kindLabel = '玩家代报';
+  } else if (normalizedKind === 3 || normalizedKind === 'EXTERNAL_SOURCE'
+    || normalizedKind === 'PLAYER_POSITION_SOURCE_KIND_EXTERNAL_SOURCE') {
+    kindLabel = '外部来源';
+  }
+  if (!kindLabel) return sourceName;
+  return sourceName ? `${kindLabel} · ${sourceName}` : kindLabel;
+}
+
 export function buildLastSeenMarkerContent(options: {
   playerId: string;
   data: Record<string, any>;
@@ -1862,8 +1881,15 @@ export function createMapProjection(deps: MapProjectionDeps) {
       Boolean(payload.isReporter),
       Boolean(payload.isRiding)
     );
+    const sourceText = markerKind === 'player' ? formatPlayerPositionSource(payload) : '';
+    const tooltip = sourceText
+      ? `<strong>${escapeHtml(payload.name)}</strong><br>位置来源: ${escapeHtml(sourceText)}`
+      : '';
+    const markerHtml = tooltip
+      ? html.replace('nodemc-player-anchor', 'nodemc-player-anchor is-tooltip-enabled')
+      : html;
     const geometryMemo = buildLatLngMemo(latLng);
-    const visualMemo = buildMarkerVisualMemo(zIndexOffset, html);
+    const visualMemo = buildMarkerVisualMemo(zIndexOffset, `${markerHtml}|${tooltip}`);
 
     if (!html) {
       if (existing) {
@@ -1892,11 +1918,16 @@ export function createMapProjection(deps: MapProjectionDeps) {
           existing.setIcon(
             leafletRef.divIcon({
               className: '',
-              html,
+              html: markerHtml,
               iconSize: [0, 0],
               iconAnchor: [0, 0],
             })
           );
+          if (tooltip && typeof existing.bindTooltip === 'function') {
+            existing.bindTooltip(tooltip, { direction: 'top', opacity: 0.95 });
+          } else if (typeof existing.unbindTooltip === 'function') {
+            existing.unbindTooltip();
+          }
         }
         markerGeometryMemoById.set(playerId, geometryMemo);
         markerRenderMemoById.set(playerId, visualMemo);
@@ -1918,14 +1949,18 @@ export function createMapProjection(deps: MapProjectionDeps) {
     const marker = leafletRef.marker(latLng, {
       icon: leafletRef.divIcon({
         className: '',
-        html,
+        html: markerHtml,
         iconSize: [0, 0],
         iconAnchor: [0, 0],
       }),
       zIndexOffset,
-      interactive: false,
+      interactive: markerKind === 'player',
       keyboard: false,
     });
+
+    if (tooltip && typeof marker.bindTooltip === 'function') {
+      marker.bindTooltip(tooltip, { direction: 'top', opacity: 0.95 });
+    }
 
     marker.addTo(map);
     markersById.set(playerId, marker);
@@ -2620,7 +2655,12 @@ export function createMapProjection(deps: MapProjectionDeps) {
 
         nextIds.add(String(playerId));
         nextPlayerIds.add(String(playerId));
-        upsertMarker(map, String(playerId), { x, z, health, name, mark: effectiveMark, townInfo, isReporter, isRiding });
+        upsertMarker(map, String(playerId), {
+          x, z, health, name, mark: effectiveMark, townInfo, isReporter, isRiding,
+          positionSourceKind: data.positionSourceKind,
+          positionSourceId: data.positionSourceId,
+          positionSourceDisplayName: data.positionSourceDisplayName,
+        });
         try {
           upsertReporterEffects(map, String(playerId), { x, z, mark: effectiveMark }, isReporter);
         } catch (_) {
@@ -2853,7 +2893,12 @@ export function createMapProjection(deps: MapProjectionDeps) {
     const isReporter = isReportingPlayer(String(playerId), rawNode, data, reporterIdentities);
     const isRiding = parseBooleanFlag((data as any).isRiding);
 
-    upsertMarker(map, String(playerId), { x, z, health, name, mark: effectiveMark, townInfo, isReporter, isRiding });
+    upsertMarker(map, String(playerId), {
+      x, z, health, name, mark: effectiveMark, townInfo, isReporter, isRiding,
+      positionSourceKind: data.positionSourceKind,
+      positionSourceId: data.positionSourceId,
+      positionSourceDisplayName: data.positionSourceDisplayName,
+    });
     upsertReporterEffects(map, String(playerId), { x, z, mark: effectiveMark }, isReporter);
   }
 

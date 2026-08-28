@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildLastSeenMarkerContent } from './mapProjection';
+import { buildLastSeenMarkerContent, formatPlayerPositionSource } from './mapProjection';
 
 const playerId = '123e4567-e89b-42d3-a456-426614174000';
 
@@ -107,5 +107,19 @@ describe('last seen marker presentation', () => {
     expect(marker.html).toContain('nodemc-last-seen-anchor is-tooltip-enabled');
     expect(marker.tooltip).toContain('最后在线:');
     expect(marker.tooltip).toContain('坐标: 120, 64, -80');
+  });
+});
+
+describe('online player position source', () => {
+  it('formats negotiated source metadata for hover details', () => {
+    expect(formatPlayerPositionSource({ positionSourceKind: 1 })).toBe('本人自报');
+    expect(formatPlayerPositionSource({
+      positionSourceKind: 2,
+      positionSourceDisplayName: 'Alice',
+    })).toBe('玩家代报 · Alice');
+    expect(formatPlayerPositionSource({
+      positionSourceKind: 'PLAYER_POSITION_SOURCE_KIND_EXTERNAL_SOURCE',
+      positionSourceDisplayName: 'Squaremap directly',
+    })).toBe('外部来源 · Squaremap directly');
   });
 });
