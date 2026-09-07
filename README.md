@@ -77,7 +77,9 @@ pnpm build
 
 1. 安装脚本后打开受支持的 squaremap 页面。
 2. 打开脚本设置面板。
-3. 填写后端地址，例如 `ws://127.0.0.1:8765/web-map/ws`。
+3. 填写后端地址，例如 `ws://127.0.0.1:8765/web-map/ws`。WebTransport 默认关闭；显式
+   选择 `WebTransport` 时，还需填写 HTTPS URL，例如
+   `https://relay.example.com:8766/web-map/wt`，并确保后端 UDP 端口直连可达。
 4. 设置房间号（`roomCode`），默认是 `default`。
 5. 应用连接设置并等待连接成功。
 6. 如果对应房间里已有 Mod 客户端上报状态，应能看到地图投影出现。

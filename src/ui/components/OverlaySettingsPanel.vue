@@ -907,6 +907,17 @@ function formatDimensionBucket(item: {
         <input v-model="state.form.ADMIN_WS_URL" @input="markConnectionDirty" id="nodemc-overlay-url" type="text" />
       </div>
       <div class="n-row">
+        <label>传输协议</label>
+        <select v-model="state.form.WEB_MAP_TRANSPORT" @change="markConnectionDirty" id="nodemc-overlay-transport">
+          <option value="websocket">WebSocket</option>
+          <option value="webtransport">WebTransport</option>
+        </select>
+      </div>
+      <div class="n-row full-width">
+        <label>WebTransport URL</label>
+        <input v-model="state.form.WEB_TRANSPORT_URL" @input="markConnectionDirty" id="nodemc-overlay-wt-url" type="text" placeholder="https://example.com:8766/web-map/wt" />
+      </div>
+      <div class="n-row">
         <label>房间号 Room Code</label>
         <input v-model="state.form.ROOM_CODE" @input="markConnectionDirty" id="nodemc-overlay-room-code" type="text" placeholder="default" />
       </div>

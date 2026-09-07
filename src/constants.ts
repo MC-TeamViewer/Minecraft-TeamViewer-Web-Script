@@ -6,6 +6,8 @@ export const ADMIN_MIN_COMPATIBLE_NETWORK_PROTOCOL_VERSION = PROTOCOL_META.admin
 export const LOCAL_PROGRAM_VERSION = `${APP_META.localProgramPrefix}-${__USERSCRIPT_VERSION__}`;
 export const DEFAULT_CONFIG = {
   ADMIN_WS_URL: 'ws://127.0.0.1:8765/web-map/ws',
+  WEB_TRANSPORT_URL: '',
+  WEB_MAP_TRANSPORT: 'websocket',
   ROOM_CODE: 'default',
   RECONNECT_INTERVAL_MS: 1000,
   TAB_HISTORY_SYNC_MODE: 'full',

@@ -250,6 +250,8 @@ type OverviewState = {
 
 type OverlayFormState = {
   ADMIN_WS_URL: string;
+  WEB_MAP_TRANSPORT: string;
+  WEB_TRANSPORT_URL: string;
   ROOM_CODE: string;
   RECONNECT_INTERVAL_MS: string;
   TARGET_DIMENSION: string;
@@ -304,6 +306,8 @@ type OverlayFormState = {
 function createDefaultFormState(): OverlayFormState {
   return {
     ADMIN_WS_URL: '',
+    WEB_MAP_TRANSPORT: 'websocket',
+    WEB_TRANSPORT_URL: '',
     ROOM_CODE: '',
     RECONNECT_INTERVAL_MS: '1000',
     TARGET_DIMENSION: 'minecraft:overworld',
@@ -883,6 +887,8 @@ export function createSettingsUi(deps: SettingsUiDeps) {
 
   function fillFormFromConfig(config: Record<string, any>, getConfiguredTeamColor: (team: string) => string) {
     state.form.ADMIN_WS_URL = String(config.ADMIN_WS_URL ?? '');
+    state.form.WEB_MAP_TRANSPORT = String(config.WEB_MAP_TRANSPORT ?? 'websocket');
+    state.form.WEB_TRANSPORT_URL = String(config.WEB_TRANSPORT_URL ?? '');
     state.form.ROOM_CODE = String(config.ROOM_CODE ?? '');
     state.form.RECONNECT_INTERVAL_MS = String(config.RECONNECT_INTERVAL_MS ?? '1000');
     state.form.TARGET_DIMENSION = String(config.TARGET_DIMENSION ?? 'minecraft:overworld');
@@ -945,6 +951,8 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     return {
       ...config,
       ADMIN_WS_URL: state.form.ADMIN_WS_URL || config.ADMIN_WS_URL,
+      WEB_MAP_TRANSPORT: state.form.WEB_MAP_TRANSPORT || config.WEB_MAP_TRANSPORT,
+      WEB_TRANSPORT_URL: state.form.WEB_TRANSPORT_URL || config.WEB_TRANSPORT_URL,
       ROOM_CODE: state.form.ROOM_CODE || config.ROOM_CODE,
       RECONNECT_INTERVAL_MS: state.form.RECONNECT_INTERVAL_MS || config.RECONNECT_INTERVAL_MS,
       TARGET_DIMENSION: state.form.TARGET_DIMENSION || config.TARGET_DIMENSION,

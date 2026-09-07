@@ -25,6 +25,12 @@ import {
 } from './networkSchemas';
 import { ProtobufNetworkMessageCodec } from './messageCodec';
 import {
+  createWebSocketTransport,
+  createWebTransportAdapter,
+  type WebMapTransport,
+  type WebMapTransportClose,
+} from './transports';
+import {
   applyBattleChunkPatch,
   battleChunkIdentity,
   battleChunkPatchNeedsBaseline,
@@ -233,6 +239,8 @@ export function createEmptyWebMapSnapshot() {
 export function createWebMapWsClient(deps: WsClientDeps) {
   const messageCodec = new ProtobufNetworkMessageCodec();
   let webMapWs: WebSocket | null = null;
+  let transport: WebMapTransport | null = null;
+  let transportKind: 'websocket' | 'webtransport' = 'websocket';
   let wsConnected = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let manualWsClose = false;
@@ -456,7 +464,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
   }
 
   function sendTabHistorySync(mode: 'full' | 'delta') {
-    if (!webMapWs || webMapWs.readyState !== WebSocket.OPEN || activeTabHistorySync) return false;
+    if (!transport || transport.state !== 'open' || activeTabHistorySync) return false;
     const requestId = `web-sync-${++tabHistoryRequestSequence}`;
     activeTabHistorySync = {
       requestId,
@@ -470,13 +478,13 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       deleteUuids: new Set<string>(),
     };
     try {
-      webMapWs.send(messageCodec.encode(buildTabHistorySyncRequest({
+      transport?.send(new Uint8Array(messageCodec.encode(buildTabHistorySyncRequest({
         requestId,
         mode,
         baseRevision: mode === 'delta' ? tabHistoryHead?.revision : undefined,
         baseDigestSha256: mode === 'delta' ? tabHistoryHead?.digestSha256 : undefined,
         maxChunkEntries: tabHistoryMaxChunkEntries,
-      })));
+      }))));
       return true;
     } catch (error) {
       activeTabHistorySync = null;
@@ -536,7 +544,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
   }
 
   function kickTabHistoryLookup() {
-    if (activeTabHistoryLookup || !webMapWs || webMapWs.readyState !== WebSocket.OPEN || !wsConnected) return;
+    if (activeTabHistoryLookup || !transport || transport.state !== 'open' || !wsConnected) return;
     const selectors = tabHistoryLookupQueue.shift();
     if (!selectors?.length) return;
     const requestId = `web-lookup-${++tabHistoryRequestSequence}`;
@@ -548,11 +556,11 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       entries: {},
     };
     try {
-      webMapWs.send(messageCodec.encode(buildTabHistoryLookupRequest(
+      transport?.send(new Uint8Array(messageCodec.encode(buildTabHistoryLookupRequest(
         requestId,
         selectors,
         tabHistoryMaxChunkEntries,
-      )));
+      ))));
     } catch (error) {
       const failed = activeTabHistoryLookup;
       activeTabHistoryLookup = null;
@@ -988,7 +996,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
   }
 
   function requestBattleChunkMetaSnapshot() {
-    if (!webMapWs || webMapWs.readyState !== WebSocket.OPEN || !wsConnected) {
+    if (!transport || transport.state !== 'open' || !wsConnected) {
       return false;
     }
     const visibleChunkRefs = typeof deps.getVisibleBattleChunkRefs === 'function'
@@ -1003,7 +1011,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       return false;
     }
     try {
-      webMapWs.send(messageCodec.encode(buildBattleChunkMetaRequest(orderedChunkRefs)));
+      transport?.send(new Uint8Array(messageCodec.encode(buildBattleChunkMetaRequest(orderedChunkRefs))));
       return true;
     } catch (error) {
       recordRuntimeError('send_battle_chunk_meta_request', error);
@@ -1036,7 +1044,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
 
   function requestResync(reason = 'baseline_missing') {
     const textReason = String(reason || 'baseline_missing').trim() || 'baseline_missing';
-    if (!webMapWs || webMapWs.readyState !== WebSocket.OPEN) {
+    if (!transport || transport.state !== 'open') {
       if (isDebugEnabled()) {
         debugState = {
           ...debugState,
@@ -1065,7 +1073,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       };
     }
     try {
-      webMapWs.send(messageCodec.encode(buildWebMapResyncRequest(textReason)));
+      transport?.send(new Uint8Array(messageCodec.encode(buildWebMapResyncRequest(textReason))));
       return true;
     } catch (error) {
       recordRuntimeError('send_resync_request', error);
@@ -1210,7 +1218,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
   }
 
   function sendCommand(message: WebMapOutboundPacket) {
-    if (!webMapWs || webMapWs.readyState !== WebSocket.OPEN) {
+    if (!transport || transport.state !== 'open') {
       lastErrorText = 'ws not connected';
       emitStatus();
       return false;
@@ -1221,7 +1229,12 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       return false;
     }
     try {
-      webMapWs.send(messageCodec.encode(message));
+      const sent = transport.send(new Uint8Array(messageCodec.encode(message)));
+      if (!sent) {
+        lastErrorText = 'transport send failed';
+        emitStatus();
+        return false;
+      }
       return true;
     } catch (error: any) {
       recordRuntimeError('send_command', error);
@@ -1235,16 +1248,11 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       manualWsClose = true;
     }
     clearBattleChunkMetaTimer();
-    if (webMapWs) {
-      webMapWs.onopen = null;
-      webMapWs.onmessage = null;
-      webMapWs.onerror = null;
-      webMapWs.onclose = null;
-      try {
-        webMapWs.close();
-      } catch (_) {}
-      webMapWs = null;
+    if (transport) {
+      transport.close();
+      transport = null;
     }
+    webMapWs = null;
     wsConnected = false;
     if (reconnectTimer !== null) {
       try { clearTimeout(reconnectTimer); } catch (_) {}
@@ -1320,23 +1328,16 @@ export function createWebMapWsClient(deps: WsClientDeps) {
         rejectReason: details?.rejectReason,
       });
     } catch (_) {}
-    if (webMapWs) {
-      try {
-        webMapWs.close(1008, message.slice(0, 120));
-      } catch (_) {
-        try { webMapWs.close(); } catch (_) {}
-      }
+    if (transport) {
+      transport.close(1008, message.slice(0, 120));
+      transport = null;
     }
     emitStatus();
   }
 
   function connect() {
-    if (pageUnloading) {
-      return;
-    }
-    if (webMapWs && (webMapWs.readyState === WebSocket.OPEN || webMapWs.readyState === WebSocket.CONNECTING)) {
-      return;
-    }
+    if (pageUnloading) return;
+    if (transport && (transport.state === 'open' || transport.state === 'connecting')) return;
 
     manualWsClose = false;
     pageUnloading = false;
@@ -1346,50 +1347,24 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     latestBattleChunkMeta = {};
 
     const config = deps.getConfig();
-
-    let ws: WebSocket;
-    try {
-      ws = new WebSocket(config.ADMIN_WS_URL);
-    } catch (error: any) {
-      recordRuntimeError('create_socket', error);
+    const requestedTransport = String(config.WEB_MAP_TRANSPORT || 'websocket');
+    const wtUrl = requestedTransport === 'webtransport' ? String(config.WEB_TRANSPORT_URL || '') : '';
+    if (requestedTransport === 'webtransport' && !wtUrl) {
+      lastErrorText = 'WebTransport URL not configured';
       emitStatus();
       scheduleReconnect();
       return;
     }
 
-    webMapWs = ws;
-    ws.binaryType = 'arraybuffer';
-    ws.onopen = () => {
-      wsConnected = false;
-      lastErrorText = null;
+    const currentMessageCodec = messageCodec;
+    const handlePayload = async (rawPayload: ArrayBuffer | Uint8Array | string) => {
+      const decodeStartedAt = performance.now();
+      let currentStage = 'decode_message';
       try {
-        ws.send(messageCodec.encode(buildWebMapHandshake(config.ROOM_CODE)));
-      } catch (error: any) {
-        recordRuntimeError('send_handshake', error);
-      }
-      emitStatus();
-    };
-
-    ws.onmessage = async (event) => {
-      let currentStage = 'read_message';
-      try {
-        const data = event?.data;
-        let rawPayload: ArrayBuffer | Uint8Array | string | null = null;
-        if (data instanceof ArrayBuffer) {
-          rawPayload = data;
-        } else if (typeof data === 'string') {
-          rawPayload = data;
-        } else if (data && typeof (data as Blob).arrayBuffer === 'function') {
-          rawPayload = await (data as Blob).arrayBuffer();
-        }
-        if (rawPayload == null) return;
-
-        const decodeStartedAt = performance.now();
-        currentStage = 'decode_message';
-        const payload = messageCodec.decode(rawPayload);
+        const payload = currentMessageCodec.decode(rawPayload);
         const decodeMs = Math.max(0, performance.now() - decodeStartedAt);
         if (!payload) {
-          recordRuntimeError(currentStage, new Error('unsupported_or_undecodable_websocket_payload'));
+          recordRuntimeError(currentStage, new Error('unsupported_or_undecodable_transport_payload'));
           emitStatus();
           return;
         }
@@ -1398,11 +1373,8 @@ export function createWebMapWsClient(deps: WsClientDeps) {
         lastWebMapMessageAt = Date.now();
 
         if (payload?.type === 'web_map_ack') {
-          if (payload.ok) {
-            lastErrorText = null;
-          } else if (payload.error) {
-            lastErrorText = `命令失败: ${payload.error}`;
-          }
+          if (payload.ok) lastErrorText = null;
+          else if (payload.error) lastErrorText = `命令失败: ${payload.error}`;
           deps.onAckMessage(payload);
           emitStatus();
           return;
@@ -1451,7 +1423,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
             : 128;
           const historyMode = String(config.TAB_HISTORY_SYNC_MODE || 'full');
           if (historyCapabilities?.supported === true && historyMode === 'full') {
-            ws.send(messageCodec.encode(buildTabHistorySubscribe(true, tabHistoryHead || undefined)));
+            transport?.send(new Uint8Array(messageCodec.encode(buildTabHistorySubscribe(true, tabHistoryHead || undefined))));
             sendTabHistorySync(tabHistoryHead ? 'delta' : 'full');
           }
           scheduleBattleChunkMetaRefresh(600);
@@ -1489,52 +1461,78 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       }
     };
 
-    ws.onerror = (event) => {
-      wsConnected = false;
-      if (!lastErrorText) {
-        lastErrorText = 'ws error';
-      }
-      if (isDebugEnabled()) {
-        debugState = {
-          ...debugState,
-          lastRuntimeError: {
-            at: Date.now(),
-            stage: 'socket_error_event',
-            message: String(event?.type || 'ws error'),
-            stack: null,
-          },
-        };
-      }
-      emitStatus();
+    const events = {
+      onOpen: () => {
+        wsConnected = false;
+        lastErrorText = null;
+        try {
+          transport?.send(new Uint8Array(messageCodec.encode(buildWebMapHandshake(config.ROOM_CODE))));
+        } catch (error: any) {
+          recordRuntimeError('send_handshake', error);
+        }
+        emitStatus();
+      },
+      onMessage: (data: Uint8Array) => {
+        void handlePayload(data);
+      },
+      onError: (message: string) => {
+        wsConnected = false;
+        if (!lastErrorText) lastErrorText = message;
+        if (isDebugEnabled()) {
+          debugState = {
+            ...debugState,
+            lastRuntimeError: {
+              at: Date.now(),
+              stage: 'transport_error',
+              message,
+              stack: null,
+            },
+          };
+        }
+        emitStatus();
+      },
+      onClose: (details: WebMapTransportClose) => {
+        const event = {
+          code: Number(details.code ?? 1006),
+          reason: String(details.reason || ''),
+          wasClean: Boolean(details.wasClean),
+        } as CloseEvent;
+        wsConnected = false;
+        transport = null;
+        clearBattleChunkMetaTimer();
+        latestSnapshot = createEmptyWebMapSnapshot();
+        tabHistoryEntries = {};
+        tabHistoryHead = null;
+        activeTabHistorySync = null;
+        pendingTabHistoryDigest = null;
+        failedTabHistoryHeadKey = '';
+        activeTabHistoryLookup = null;
+        tabHistoryLookupQueue.length = 0;
+        tabHistoryRequestedUuids.clear();
+        enqueueSnapshotChanged(buildFullSnapshotChangeSet(latestSnapshot, 0));
+        recordCloseEvent(event);
+        if (!manualWsClose && !pageUnloading && !reconnectSuppressedByVersionIncompatibility) {
+          scheduleReconnect();
+        } else if (reconnectSuppressedByVersionIncompatibility && !lastErrorText) {
+          lastErrorText = event.reason || '版本不兼容，已停止自动重连';
+        }
+        emitStatus();
+      },
     };
 
-    ws.onclose = (event) => {
-      wsConnected = false;
-      webMapWs = null;
-      clearBattleChunkMetaTimer();
-      latestSnapshot = createEmptyWebMapSnapshot();
-      tabHistoryEntries = {};
-      tabHistoryHead = null;
-      activeTabHistorySync = null;
-      pendingTabHistoryDigest = null;
-      failedTabHistoryHeadKey = '';
-      activeTabHistoryLookup = null;
-      tabHistoryLookupQueue.length = 0;
-      tabHistoryRequestedUuids.clear();
-      enqueueSnapshotChanged(buildFullSnapshotChangeSet(latestSnapshot, 0));
-      recordCloseEvent(event);
-      if (!manualWsClose && !pageUnloading && !reconnectSuppressedByVersionIncompatibility) {
-        scheduleReconnect();
-      } else if (reconnectSuppressedByVersionIncompatibility && !lastErrorText) {
-        const reason = String(event?.reason || '').trim();
-        lastErrorText = reason || '版本不兼容，已停止自动重连';
-      }
-      emitStatus();
-    };
+    if (requestedTransport === 'webtransport') {
+      transportKind = 'webtransport';
+      transport = createWebTransportAdapter(wtUrl, events);
+    } else {
+      transportKind = 'websocket';
+      transport = createWebSocketTransport(config.ADMIN_WS_URL, events);
+      webMapWs = (transport as unknown as { socket: WebSocket | null }).socket;
+    }
+    emitStatus();
   }
 
   function isWsOpen() {
-    return !!webMapWs && webMapWs.readyState === WebSocket.OPEN;
+    return !!transport && transport.state === 'open';
   }
 
   function getSnapshot() {
@@ -1542,7 +1540,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
   }
 
   function requestTabHistory(selectors: Array<{ uuid?: string; name?: string }>) {
-    if (!webMapWs || webMapWs.readyState !== WebSocket.OPEN || !wsConnected) return false;
+    if (!transport || transport.state !== 'open' || !wsConnected) return false;
     return queueTabHistoryLookup(Array.isArray(selectors) ? selectors : []);
   }
 
@@ -1567,7 +1565,8 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       lastWebMapMessageType,
       lastWebMapMessageAt,
       serverProtocolVersion,
-      wsReadyState: webMapWs ? webMapWs.readyState : -1,
+      transportKind,
+      transportState: transport?.state ?? 'closed',
     };
   }
 

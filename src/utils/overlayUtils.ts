@@ -45,6 +45,17 @@ export function normalizeWsUrl(rawUrl: unknown) {
   }
 }
 
+export function normalizeWebTransportUrl(rawUrl: unknown) {
+  const text = String(rawUrl || '').trim();
+  try {
+    const parsed = new URL(text);
+    if (parsed.protocol !== 'https:' || !parsed.pathname) return '';
+    return parsed.toString();
+  } catch (_) {
+    return '';
+  }
+}
+
 export function normalizeRoomCode(rawRoomCode: unknown) {
   const text = String(rawRoomCode ?? '').trim();
   if (!text) return DEFAULT_CONFIG.ROOM_CODE;
@@ -106,6 +117,12 @@ export function sanitizeConfig(candidate: Record<string, unknown> | null | undef
   if (wsUrlCandidate) {
     next.ADMIN_WS_URL = normalizeWsUrl(wsUrlCandidate);
   }
+  const transport = String(candidate.WEB_MAP_TRANSPORT ?? DEFAULT_CONFIG.WEB_MAP_TRANSPORT).trim();
+  next.WEB_MAP_TRANSPORT = (['websocket', 'webtransport'] as const).includes(transport as any)
+    ? (transport as 'websocket' | 'webtransport')
+    : DEFAULT_CONFIG.WEB_MAP_TRANSPORT;
+  const wtUrlCandidate = typeof candidate.WEB_TRANSPORT_URL === 'string' ? candidate.WEB_TRANSPORT_URL.trim() : '';
+  next.WEB_TRANSPORT_URL = wtUrlCandidate ? normalizeWebTransportUrl(wtUrlCandidate) : DEFAULT_CONFIG.WEB_TRANSPORT_URL;
   next.ROOM_CODE = normalizeRoomCode((candidate.ROOM_CODE ?? candidate.ROOM_ID ?? candidate.roomCode) as string);
   const tabHistoryMode = String(candidate.TAB_HISTORY_SYNC_MODE ?? DEFAULT_CONFIG.TAB_HISTORY_SYNC_MODE).trim();
   next.TAB_HISTORY_SYNC_MODE = (['off', 'on_demand', 'full'] as const).includes(tabHistoryMode as any)
