@@ -1,6 +1,6 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { describe, expect, it } from 'vitest';
-import { applyScopePatchMap, shouldResyncForScopeMissingBaseline } from '../utils/overlayUtils';
+import { applyScopePatchMap, filterKnownUpserts, shouldResyncForScopeMissingBaseline } from '../utils/overlayUtils';
 import { applyBattleChunkPatch, battleChunkPatchNeedsBaseline } from './battleChunks';
 import { mergeSnapshotChangeSets, type SnapshotChangeSet } from './wsClient';
 import { ProtobufNetworkMessageCodec } from './messageCodec';
@@ -37,15 +37,38 @@ function encodePatch(patch: Parameters<typeof create<typeof PatchSchema>>[1]) {
   return toBinary(WireEnvelopeSchema, envelope);
 }
 
-describe('0.7.1 protobuf protocol', () => {
-  it('sends protocol 0.7.1 in the real binary web-map handshake', () => {
+describe('0.8.1 protobuf protocol', () => {
+  it('sends protocol 0.8.1 in the real binary web-map handshake', () => {
     const binary = codec.encode(buildWebMapHandshake('test-room'));
     const envelope = fromBinary(WireEnvelopeSchema, new Uint8Array(binary));
 
     expect(envelope.payload.case).toBe('webMapHandshakeRequest');
     if (envelope.payload.case !== 'webMapHandshakeRequest') return;
-    expect(envelope.payload.value.networkProtocolVersion).toBe('0.7.1');
+    expect(envelope.payload.value.networkProtocolVersion).toBe('0.8.1');
     expect(envelope.payload.value.roomCode).toBe('test-room');
+    // 默认(WS 路径)不声明 datagram 位置能力
+    expect(envelope.payload.value.acceptsUnreliablePositions).toBe(false);
+  });
+
+  it('declares accepts_unreliable_positions only when requested', () => {
+    const wtBinary = codec.encode(buildWebMapHandshake('test-room', { acceptsUnreliablePositions: true }));
+    const wtEnvelope = fromBinary(WireEnvelopeSchema, new Uint8Array(wtBinary));
+    expect(
+      wtEnvelope.payload.case === 'webMapHandshakeRequest'
+        ? wtEnvelope.payload.value.acceptsUnreliablePositions
+        : undefined,
+    ).toBe(true);
+  });
+
+  it('filters unreliable position upserts to ids already known from the reliable roster', () => {
+    const roster = { known: { x: 1, y: 2, z: 3, dimension: 'minecraft:overworld' } };
+    // 已知 id:位置批直接过;未知 id:丢弃,等可靠 roster 全字段到达
+    expect(filterKnownUpserts(roster, { known: { x: 9 }, stranger: { x: 1 } })).toEqual({
+      known: { x: 9 },
+    });
+    expect(filterKnownUpserts(roster, { stranger: { x: 1 } })).toEqual({});
+    expect(filterKnownUpserts(roster, undefined)).toEqual({});
+    expect(filterKnownUpserts(undefined, { known: { x: 9 } })).toEqual({});
   });
 
   it('encodes on-demand selectors and decodes rich Tab history chunks', () => {

@@ -445,3 +445,24 @@ export function shouldResyncForScopeMissingBaseline(
   }
   return false;
 }
+
+/**
+ * 过滤出基线中已存在的 id 的 upsert,供不可靠 datagram 位置批使用:
+ * 新玩家的全字段 roster upsert 必须先经可靠流到达,datagram 里的未知 id
+ * 直接丢弃(丢失不重传,晚到的先建会触发 missing-baseline 语义)。
+ */
+export function filterKnownUpserts(
+  currentMap: Record<string, unknown> | null | undefined,
+  upsert: Record<string, unknown> | null | undefined,
+): Record<string, unknown> {
+  const known: Record<string, unknown> = {};
+  if (!currentMap || typeof currentMap !== 'object' || !upsert || typeof upsert !== 'object') {
+    return known;
+  }
+  for (const [objectId, fields] of Object.entries(upsert)) {
+    if (Object.prototype.hasOwnProperty.call(currentMap, objectId)) {
+      known[objectId] = fields;
+    }
+  }
+  return known;
+}

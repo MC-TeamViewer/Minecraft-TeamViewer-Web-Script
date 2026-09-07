@@ -352,7 +352,10 @@ function createWebMapEnvelope(payload: WireEnvelope['payload']): WebMapOutboundP
   });
 }
 
-export function buildWebMapHandshake(roomCode: string): WebMapOutboundPacket {
+export function buildWebMapHandshake(
+  roomCode: string,
+  options?: { acceptsUnreliablePositions?: boolean },
+): WebMapOutboundPacket {
   return createWebMapEnvelope({
     case: 'webMapHandshakeRequest',
     value: create(WebMapHandshakeRequestSchema, {
@@ -360,6 +363,9 @@ export function buildWebMapHandshake(roomCode: string): WebMapOutboundPacket {
       minimumCompatibleNetworkProtocolVersion: ADMIN_MIN_COMPATIBLE_NETWORK_PROTOCOL_VERSION,
       localProgramVersion: LOCAL_PROGRAM_VERSION,
       roomCode: normalizeRoomCode(roomCode),
+      // 仅 WebTransport 且浏览器提供 datagram 通道时声明;服务端还会自行校验
+      // datagram 能力。旧服务端忽略此字段,继续下发全量可靠位置
+      acceptsUnreliablePositions: options?.acceptsUnreliablePositions === true,
     }),
   });
 }

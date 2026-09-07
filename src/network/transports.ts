@@ -12,6 +12,8 @@ export type WebMapTransportEvents = {
   onMessage: (data: Uint8Array) => void;
   onError: (message: string) => void;
   onClose: (details: WebMapTransportClose) => void;
+  /** 仅 WebTransport:不可靠 datagram 通道送达的数据(与可靠流分开回调)。 */
+  onUnreliableMessage?: (data: Uint8Array) => void;
 };
 
 export type WebMapTransport = {
@@ -189,6 +191,30 @@ export function createWebTransportAdapter(url: string, events: WebMapTransportEv
           closeSession(1006, 'state_stream_failed');
         }
       })();
+
+      // 不可靠 datagram 通道:服务端位置批,帧格式与可靠流一致(4B 长度前缀 +
+      // envelope)。浏览器未提供 datagrams 或读取失败时静默跳过——位置仍由
+      // 可靠流的低频保底刷新兜底,不影响结构数据。
+      if (events.onUnreliableMessage && session.datagrams) {
+        const datagramDecoder = new FrameDecoder();
+        const datagramReader = session.datagrams.readable.getReader();
+        void (async () => {
+          try {
+            while (true) {
+              const { done, value } = await datagramReader.read();
+              if (done) break;
+              if (value) {
+                datagramDecoder.push(value, (frame) => {
+                  const handler = events.onUnreliableMessage;
+                  if (handler) handler(frame);
+                });
+              }
+            }
+          } catch {
+            // datagram 读端失败只影响不可靠位置流,可靠流与会话保持不动
+          }
+        })();
+      }
     } catch (error) {
       fail(error instanceof Error ? error.message : 'webtransport setup failed');
       closeSession(1006, 'setup_failed');

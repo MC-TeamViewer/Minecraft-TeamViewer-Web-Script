@@ -10,6 +10,7 @@ import {
 } from '../constants';
 import {
   applyScopePatchMap,
+  filterKnownUpserts,
   shouldResyncForScopeMissingBaseline,
 } from '../utils/overlayUtils';
 import { normalizeDebugJsonValue } from '../utils/debugJson';
@@ -1461,12 +1462,48 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       }
     };
 
+    // 不可靠 datagram 通道只承载既有玩家的位置 upsert 绝对值。任何异常、
+    // 非位置批消息、或花名册尚未就绪的情况都静默丢弃——位置由可靠流低频
+    // 保底刷新兜底,绝不因此触发 resync 或影响可靠流状态。
+    const handleUnreliablePayload = (rawPayload: ArrayBuffer | Uint8Array | string) => {
+      try {
+        const payload = messageCodec.decode(rawPayload);
+        if (!payload || payload.type !== 'patch' || !latestSnapshot) {
+          return;
+        }
+        const message = payload as WebMapInboundPacket;
+        const playersScope = message.players as { upsert?: Record<string, unknown> } | undefined;
+        const knownUpserts = filterKnownUpserts(latestSnapshot.players, playersScope?.upsert);
+        if (!Object.keys(knownUpserts).length) {
+          return;
+        }
+        const changeSet = applyWebMapDeltaMessage({
+          ...message,
+          players: { upsert: knownUpserts, delete: [] },
+          entities: undefined,
+          waypoints: undefined,
+          battleChunks: undefined,
+          lastSeenPlayers: undefined,
+          playerMarks: undefined,
+          meta: undefined,
+        } as WebMapInboundPacket);
+        if (changeSet) {
+          enqueueSnapshotChanged(changeSet);
+        }
+      } catch (_) {
+        // 不可靠通道的任何异常都不影响可靠流
+      }
+    };
+
     const events = {
       onOpen: () => {
         wsConnected = false;
         lastErrorText = null;
         try {
-          transport?.send(new Uint8Array(messageCodec.encode(buildWebMapHandshake(config.ROOM_CODE))));
+          transport?.send(new Uint8Array(messageCodec.encode(buildWebMapHandshake(config.ROOM_CODE, {
+            // 只有 WebTransport 连接声明可消费 datagram 位置;WS 无此通道
+            acceptsUnreliablePositions: transportKind === 'webtransport',
+          }))));
         } catch (error: any) {
           recordRuntimeError('send_handshake', error);
         }
@@ -1474,6 +1511,9 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       },
       onMessage: (data: Uint8Array) => {
         void handlePayload(data);
+      },
+      onUnreliableMessage: (data: Uint8Array) => {
+        handleUnreliablePayload(data);
       },
       onError: (message: string) => {
         wsConnected = false;
