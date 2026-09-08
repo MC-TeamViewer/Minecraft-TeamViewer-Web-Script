@@ -88,6 +88,15 @@ pnpm build
 
 - `ws://127.0.0.1:8765/web-map/ws`
 
+### 传输与压缩
+
+- 脚本连接需后端 `1.2.0-alpha.5` 及以上（可靠流 varint 分帧、datagram 无前缀裸载荷的
+  门约定），与更早的 alpha 后端不互通。
+- WS 与 WebTransport 均按偏好序提供 `teamviewrelay.zstd.v1` / `teamviewrelay.plain.v1`
+  压缩套候选，服务端在握手时择一确认，零额外往返；确认 zstd 后下行（服务端→脚本）
+  快照/补丁/位置流走连续 zstd 压缩（fzstd 顺序解码），上行恒为 plain。脚本不提供
+  `zstd-dict` 套，字典压缩的 datagram 不会到达浏览器。未确认任何套时按 plain 行为。
+
 ### 配置面板说明
 
 - 开关类选项通常即时生效，不需要再次点击保存
