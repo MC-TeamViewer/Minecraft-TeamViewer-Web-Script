@@ -46,6 +46,7 @@ import {
   buildCommandTacticalWaypointSet,
 } from './network/networkSchemas';
 import { createWebMapWsClient, type SnapshotChangeSet } from './network/wsClient';
+import { preloadZstdDictSupport } from './network/transports';
 import { createMapProjection } from './core/mapProjection';
 import { createSettingsUi } from './ui/settingsUi';
 
@@ -1964,6 +1965,10 @@ import { createSettingsUi } from './ui/settingsUi';
     loadConfigFromStorage();
     CONFIG.ADMIN_WS_URL = normalizeWsUrl(CONFIG.ADMIN_WS_URL);
     CONFIG.ROOM_CODE = normalizeRoomCode(CONFIG.ROOM_CODE);
+
+    // 预热 wasm zstd(CDN 懒加载,不阻塞建连):就绪后新建的连接才会在
+    // WebTransport 门提供 zstd-dict 压缩套;失败静默降级为 [zstd, plain]。
+    preloadZstdDictSupport();
 
     try {
       mapProjection.installLeafletHook();

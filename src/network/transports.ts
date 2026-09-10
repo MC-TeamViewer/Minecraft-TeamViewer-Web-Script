@@ -1,4 +1,11 @@
 import { decompress as zstdDecompress, Decompress as ZstdStreamDecoder } from 'fzstd';
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
+import {
+  DoorControlFrameSchema,
+  type DoorControlFrame,
+  DatagramDictReadySchema,
+} from './proto/teamviewer/door/v1/door_pb';
+import { getWasmZstdSync, preloadWasmZstd, type WasmZstd, type WasmZstdDict } from './zstdDict';
 
 export type WebMapTransportKind = 'websocket' | 'webtransport';
 export type WebMapTransportState = 'connecting' | 'open' | 'closing' | 'closed';
@@ -27,12 +34,30 @@ export type WebMapTransport = {
 
 // 压缩套子协议(与后端命名表一致,WT 门协议值与 WS 子协议同名)。客户端按
 // 偏好序提供候选,服务端择一并在握手载体中原样回执(101 回显 / extended
-// CONNECT),全程零额外 RTT。fzstd 纯解压且无字典支持,因此只提供 zstd/plain
-// 两套、绝不提供 zstd-dict——服务端回执必须取自客户端列表,字典压缩的
-// datagram 永远不会到达浏览器。
+// CONNECT),全程零额外 RTT。
+//
+// 字典套的提供是运行时决策:fzstd 无字典支持,`+zstd-dict` 的 datagram 需要
+// wasm zstd-codec(懒加载,见 zstdDict.ts)。建连时刻 wasm 就绪才把
+// zstd-dict 放进候选列表(放在最前,偏好字典);未就绪/加载失败只提供
+// [zstd, plain],行为与 alpha.3 完全一致。候选列表是建连瞬间快照——连接
+// 生命周期内服务端回执必取自该列表,中途不增减。
+export const SUBPROTOCOL_ZSTD_DICT = 'teamviewrelay.zstd-dict.v1';
 export const SUBPROTOCOL_ZSTD = 'teamviewrelay.zstd.v1';
 export const SUBPROTOCOL_PLAIN = 'teamviewrelay.plain.v1';
-const OFFERED_PROTOCOLS = [SUBPROTOCOL_ZSTD, SUBPROTOCOL_PLAIN];
+export const BASE_OFFERED_PROTOCOLS = [SUBPROTOCOL_ZSTD, SUBPROTOCOL_PLAIN] as const;
+
+/** 按当前 wasm zstd 就绪状态组装候选套列表(同步快照,建连时调用)。 */
+export function offeredProtocols(): string[] {
+  return getWasmZstdSync()
+    ? [SUBPROTOCOL_ZSTD_DICT, ...BASE_OFFERED_PROTOCOLS]
+    : [...BASE_OFFERED_PROTOCOLS];
+}
+
+/** 预热 wasm zstd(脚本启动时调用):不阻塞建连,加载成功后新建的连接
+ * 即可提供字典套。 */
+export function preloadZstdDictSupport(): void {
+  preloadWasmZstd();
+}
 
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 const MAX_VARINT_HEADER_BYTES = 4;
@@ -106,6 +131,85 @@ class FrameDecoder {
   }
 }
 
+/** 应用层下行流(服务端第 1 条单向流)的泵:varint 分帧,zstd 套的帧载荷
+ * 是连续 zstd 流的压缩块,plain 套的帧载荷即 envelope 本体。读端/分帧异常
+ * 经 onStreamError 路由回会话级错误路径(协议违规断连,与旧内联实现一致)。 */
+function pumpAppStream(
+  stream: ReadableStream<Uint8Array>,
+  onMessage: (data: Uint8Array) => void,
+  streamDecoder: ZstdStreamDecoder | null,
+  onStreamError: (error: unknown) => void,
+): void {
+  const decoder = new FrameDecoder();
+  const reader = stream.getReader();
+  void (async () => {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        if (streamDecoder) {
+          decoder.push(value, (frame) => streamDecoder.push(frame));
+        } else {
+          decoder.push(value, onMessage);
+        }
+      }
+    } catch (error) {
+      onStreamError(error);
+    }
+  })();
+}
+
+/** 门控下行流(服务端第 2 条单向流)的泵:+zstd-dict 套下承载
+ * DatagramDictOffer。解析走 protobuf 合同:无法解析的帧按协议违规处理
+ * (断会话,同后端 door 流纪律);字典内容超防御上限(16 KiB)拒绝安装,
+ * 不回 ready,服务端将保持独立压缩——自愈而非断连(内容异常更像数据问题
+ * 而非流错位)。 */
+function pumpDoorControlStream(
+  stream: ReadableStream<Uint8Array>,
+  wasmZstd: WasmZstd | null,
+  dictStates: Map<string, WasmZstdDict>,
+  hooks: { onInstalled: (dictionaryId: string, ok: boolean) => void },
+): void {
+  const decoder = new FrameDecoder();
+  const reader = stream.getReader();
+  void (async () => {
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        decoder.push(value, (frame) => {
+          let doorFrame: DoorControlFrame;
+          try {
+            doorFrame = fromBinary(DoorControlFrameSchema, frame);
+          } catch {
+            throw new Error('door control frame undecodable');
+          }
+          if (doorFrame.payload.case !== 'dictOffer') return;
+          const offer = doorFrame.payload.value;
+          const content = offer.content;
+          // 防御上限对齐后端 MAX_DICT_CONTENT(16 KiB);wasm 未就绪无法安装
+          if (!wasmZstd || !content || content.length === 0 || content.length > 16 * 1024) {
+            hooks.onInstalled(offer.dictionaryId, false);
+            return;
+          }
+          try {
+            const dict = wasmZstd.createDecompressionDict(content);
+            dictStates.set(offer.dictionaryId, dict);
+            hooks.onInstalled(offer.dictionaryId, true);
+          } catch {
+            hooks.onInstalled(offer.dictionaryId, false);
+          }
+        });
+      }
+    } catch {
+      // 门控流损坏:与后端纪律一致,属协议违规,但浏览器端选择降级不断连——
+      // 字典丢失只影响压缩率,位置流照常(服务端不收 ready 就不会用字典)
+    }
+  })();
+}
+
 export function createWebSocketTransport(url: string, events: WebMapTransportEvents): WebMapTransport & { socket: WebSocket | null } {
   let state: WebMapTransportState = 'connecting';
   let socket: WebSocket | null = null;
@@ -114,7 +218,9 @@ export function createWebSocketTransport(url: string, events: WebMapTransportEve
   let messageDecoder: ZstdStreamDecoder | null = null;
 
   try {
-    socket = new WebSocket(url, OFFERED_PROTOCOLS);
+    // WS 门恒为 [zstd, plain]:无 datagram 通道,字典套无意义,不把运行时
+    // 字典能力混进 WS 候选(服务端 WS 门也从不选择字典套)。
+    socket = new WebSocket(url, [...BASE_OFFERED_PROTOCOLS]);
     socket.binaryType = 'arraybuffer';
   } catch (error) {
     state = 'closed';
@@ -224,7 +330,7 @@ export function createWebTransportAdapter(url: string, events: WebMapTransportEv
     setTimeout(() => events.onClose({ code, reason, wasClean: true }), 0);
   }
 
-  session = supportsWebTransport() ? new WebTransport(url, { protocols: OFFERED_PROTOCOLS }) : null;
+  session = supportsWebTransport() ? new WebTransport(url, { protocols: offeredProtocols() }) : null;
   if (!session) {
     state = 'closed';
     closed = true;
@@ -245,8 +351,47 @@ export function createWebTransportAdapter(url: string, events: WebMapTransportEv
     try {
       // extended CONNECT 回执的协议值即压缩套确认;浏览器尚未实现该头时为
       // 空串,按 plain 行为。压缩为单向语义:仅下行(服务端→客户端)压缩。
-      const zstd = session!.protocol === SUBPROTOCOL_ZSTD;
+      const negotiated = session!.protocol;
+      const zstd = negotiated === SUBPROTOCOL_ZSTD || negotiated === SUBPROTOCOL_ZSTD_DICT;
       const streamDecoder = zstd ? new ZstdStreamDecoder((data) => events.onMessage(data)) : null;
+
+      // +zstd-dict 套:服务端会经门控流(服务端第 2 条单向流)下发
+      // DatagramDictOffer,字典安装完回 DatagramDictReady 后其 datagram 才
+      // 开始用字典压缩。fzstd 不认字典帧,wasm zstd 未就绪时把字典帧按
+      // 丢包丢弃(可靠流低频保底兜住位置),ready 后自动恢复全量解码。
+      const wasmZstd = negotiated === SUBPROTOCOL_ZSTD_DICT ? getWasmZstdSync() : null;
+      const dictStates = new Map<string, WasmZstdDict>();
+      let activeDictId: string | null = null;
+      const decodeDatagram = (data: Uint8Array): Uint8Array | null => {
+        if (!zstd) return data;
+        if (!wasmZstd) {
+          try {
+            return zstdDecompress(data);
+          } catch {
+            return null;
+          }
+        }
+        // 轮换宽限:字典激活前后在途帧可能是「前 / 现 / 无字典」三种形态。
+        // 依次试激活字典 → 其余已装字典 → 无字典独立单帧,全失败按丢包丢弃
+        // (libzstd 对不引用字典的普通帧会忽略字典,乱序尝试无副作用)。
+        if (activeDictId) {
+          const active = dictStates.get(activeDictId);
+          if (active) {
+            const decoded = wasmZstd.decompressUsingDict(data, active);
+            if (decoded) return decoded;
+          }
+        }
+        for (const [dictionaryId, dict] of dictStates) {
+          if (dictionaryId === activeDictId) continue;
+          const decoded = wasmZstd.decompressUsingDict(data, dict);
+          if (decoded) return decoded;
+        }
+        try {
+          return zstdDecompress(data);
+        } catch {
+          return null;
+        }
+      };
 
       const stream = await session!.createBidirectionalStream();
       controlWriter = stream.writable.getWriter();
@@ -258,23 +403,55 @@ export function createWebTransportAdapter(url: string, events: WebMapTransportEv
         closeSession(1006, 'control_stream_closed');
       });
 
+      // 门控上行(客户端第 1 条单向流):字典安装完回执 DatagramDictReady。
+      // 分帧同应用流([varint][payload]),载荷为 DoorControlFrame protobuf。
+      // +zstd-dict 套且 wasm 可用时才开流;其余情况服务端永远不会收到
+      // ready,其 datagram 保持无字典压缩(zstd 套语义),链路照常。
+      const readyFrame = (dictionaryId: string): Uint8Array => {
+        const payload = toBinary(DatagramDictReadySchema, create(DatagramDictReadySchema, { dictionaryId }));
+        return frameWithVarintLength(payload);
+      };
+      const sendDictReady = async (dictionaryId: string) => {
+        try {
+          // TS DOM 库把返回类型标成 WritableStream;规范(与浏览器实现)给的是
+          // writer 本体,cast 对齐规范形状。
+          const writer = (await session!.createUnidirectionalStream()) as unknown as WritableStreamDefaultWriter<Uint8Array>;
+          await writer.write(readyFrame(dictionaryId));
+          await writer.close();
+        } catch {
+          // 门控上行开不出来:字典保持未确认,服务端 datagram 维持独立压缩
+        }
+      };
+
       const incomingReader = session.incomingUnidirectionalStreams.getReader();
       void (async () => {
-        const incoming = await incomingReader.read();
-        if (incoming.done) throw new Error('state stream closed');
-        const reader = incoming.value.getReader();
+        // 第 1 条单向流 = 应用层下行;循环读后续流,+zstd-dict 套下第 2 条
+        // 为门控下行(DatagramDictOffer)。plain/zstd 套不消费第 2 条流
+        // (服务端不会开)——但必须持续 read 消费队列,防流在队列里堆积。
+        let appStreamHandled = false;
         try {
           while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (!value) continue;
-            // 字节通道恒为 varint 分帧;zstd 套的帧载荷是连续 zstd 流的
-            // 压缩块,解压后经回调交付,plain 套的帧载荷即 envelope 本体
-            if (streamDecoder) {
-              decoder.push(value, (frame) => streamDecoder.push(frame));
-            } else {
-              decoder.push(value, events.onMessage);
+            const { done, value: incoming } = await incomingReader.read();
+            if (done) throw new Error('state stream closed');
+            if (!incoming) continue;
+            if (!appStreamHandled) {
+              appStreamHandled = true;
+              void pumpAppStream(incoming, events.onMessage, streamDecoder, (error) => {
+                fail(error instanceof Error ? error.message : 'state stream failed');
+                closeSession(1006, 'state_stream_failed');
+              });
+              continue;
             }
+            // 后续流:门控下行,仅字典套消费
+            if (negotiated !== SUBPROTOCOL_ZSTD_DICT) continue;
+            void pumpDoorControlStream(incoming, wasmZstd, dictStates, {
+              onInstalled: (dictionaryId, ok) => {
+                if (!ok) return;
+                // dictStates 已由门控流泵写入;这里只推进激活指针并回执
+                activeDictId = dictionaryId;
+                void sendDictReady(dictionaryId);
+              },
+            });
           }
         } catch (error) {
           fail(error instanceof Error ? error.message : 'state stream failed');
@@ -283,8 +460,10 @@ export function createWebTransportAdapter(url: string, events: WebMapTransportEv
       })();
 
       // 不可靠 datagram 通道:datagram 自带报文边界(alpha.5 起),plain 套
-      // 为裸 envelope,zstd 套为每块自包含独立 zstd 单帧。浏览器未提供
-      // datagrams 或读取失败时静默跳过——位置仍由可靠流的低频保底刷新兜底。
+      // 为裸 envelope,zstd 套为每块自包含独立 zstd 单帧,+zstd-dict 套在
+      // ready 前为独立单帧、ready 后为字典单帧(见 decodeDatagram)。浏览器
+      // 未提供 datagrams 或读取失败时静默跳过——位置仍由可靠流的低频保底
+      // 刷新兜底。
       const unreliable = events.onUnreliableMessage;
       if (unreliable && session.datagrams) {
         const datagramReader = session.datagrams.readable.getReader();
@@ -294,15 +473,9 @@ export function createWebTransportAdapter(url: string, events: WebMapTransportEv
               const { done, value } = await datagramReader.read();
               if (done) break;
               if (!value) continue;
-              if (!zstd) {
-                unreliable(value);
-                continue;
-              }
-              try {
-                unreliable(zstdDecompress(value));
-              } catch {
-                // 独立单帧解压失败等价 UDP 丢包:丢帧,下一 tick 自愈,会话不动
-              }
+              const decoded = decodeDatagram(value);
+              if (decoded) unreliable(decoded);
+              // 解压失败(含字典帧早到)等价 UDP 丢包:丢帧,下一 tick 自愈
             }
           } catch {
             // datagram 读端失败只影响不可靠位置流,可靠流与会话保持不动

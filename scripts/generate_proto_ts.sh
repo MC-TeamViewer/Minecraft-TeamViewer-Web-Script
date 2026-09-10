@@ -27,7 +27,9 @@ fi
 mkdir -p "$OUT_DIR/teamviewer"
 STAGING_ROOT="$(mktemp -d "$ROOT_DIR/.proto-generate.XXXXXX")"
 STAGED_DIR="$STAGING_ROOT/src/network/proto/teamviewer/v1"
+STAGED_DOOR_DIR="$STAGING_ROOT/src/network/proto/teamviewer/door/v1"
 TARGET_DIR="$OUT_DIR/teamviewer/v1"
+TARGET_DOOR_DIR="$OUT_DIR/teamviewer/door/v1"
 BACKUP_DIR="$OUT_DIR/teamviewer/.v1.backup.$$"
 
 cleanup() {
@@ -52,7 +54,14 @@ if [[ ! -f "$STAGED_DIR/teamviewer_pb.ts" ]]; then
   exit 1
 fi
 
+if [[ ! -f "$STAGED_DOOR_DIR/door_pb.ts" ]]; then
+  echo "generated protobuf file not found: $STAGED_DOOR_DIR/door_pb.ts" >&2
+  exit 1
+fi
+
 if [[ -e "$TARGET_DIR" ]]; then
   mv "$TARGET_DIR" "$BACKUP_DIR"
 fi
 mv "$STAGED_DIR" "$TARGET_DIR"
+mkdir -p "$(dirname "$TARGET_DOOR_DIR")"
+mv "$STAGED_DOOR_DIR" "$TARGET_DOOR_DIR"

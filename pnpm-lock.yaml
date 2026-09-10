@@ -118,6 +118,9 @@ importers:
       fzstd:
         specifier: ^0.1.1
         version: 0.1.1
+      zstd-codec:
+        specifier: ^0.1.5
+        version: 0.1.5
     devDependencies:
       '@bufbuild/protoc-gen-es':
         specifier: ^2.11.0
@@ -950,6 +953,9 @@ packages:
   xxhashjs@0.2.2:
     resolution: {integrity: sha512-AkTuIuVTET12tpsVIQo+ZU6f/qDmKuRUcjaqR+OIvm+aCBsZ95i7UVY5WJ9TMsSaZ0DA2WxoZ4acu0sPH+OKAw==}
 
+  zstd-codec@0.1.5:
+    resolution: {integrity: sha512-v3fyjpK8S/dpY/X5WxqTK3IoCnp/ZOLxn144GZVlNUjtwAchzrVo03h+oMATFhCIiJ5KTr4V3vDQQYz4RU684g==}
+
 snapshots:
 
   '@babel/helper-string-parser@7.27.1': {}
@@ -1648,3 +1654,5 @@ snapshots:
   xxhashjs@0.2.2:
     dependencies:
       cuint: 0.2.2
+
+  zstd-codec@0.1.5: {}

@@ -1,12 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import {
   createWebTransportAdapter,
   createWebSocketTransport,
+  offeredProtocols,
   SUBPROTOCOL_PLAIN,
   SUBPROTOCOL_ZSTD,
+  SUBPROTOCOL_ZSTD_DICT,
   supportsWebTransport,
   type WebMapTransportEvents,
 } from './transports';
+import {
+  DatagramDictOfferSchema,
+  DatagramDictReadySchema,
+  DoorControlFrameSchema,
+} from './proto/teamviewer/door/v1/door_pb';
+import { __resetWasmZstdForTests, __setWasmZstdForTests, type WasmZstd } from './zstdDict';
 
 const text = (value: string) => new TextEncoder().encode(value);
 const decode = (data: Uint8Array) => new TextDecoder().decode(data);
@@ -103,12 +112,17 @@ afterEach(() => {
   FakeWebTransport.instances.length = 0;
   FakeWebTransport.datagramControllers.length = 0;
   FakeWebTransport.datagramReaderCalls = 0;
+  FakeWebTransport.uniStreamControllers.length = 0;
+  FakeWebTransport.outgoingUniWrites.length = 0;
+  __resetWasmZstdForTests();
 });
 
 class FakeWebTransport {
   static instances: FakeWebTransport[] = [];
   static datagramControllers: ReadableStreamDefaultController<Uint8Array>[] = [];
   static datagramReaderCalls = 0;
+  static uniStreamControllers: ReadableStreamDefaultController<ReadableStream<Uint8Array>>[] = [];
+  static outgoingUniWrites: Uint8Array[] = [];
   ready = Promise.resolve();
   closed = new Promise<never>(() => {});
   protocol = '';
@@ -127,7 +141,10 @@ class FakeWebTransport {
     });
     this.stateStreamController = controllers[0];
     this.incomingUnidirectionalStreams = new ReadableStream({
-      start: (controller) => controller.enqueue(stateStream),
+      start: (controller) => {
+        FakeWebTransport.uniStreamControllers.push(controller);
+        controller.enqueue(stateStream);
+      },
     });
     const readable = new ReadableStream<Uint8Array>({
       start: (controller) => {
@@ -157,6 +174,18 @@ class FakeWebTransport {
         }),
       },
     };
+  }
+
+  // transports.ts 按规范形状把返回值 cast 成 writer;测试桩直接给 writer 形状
+  createUnidirectionalStream(): Promise<WritableStreamDefaultWriter<Uint8Array>> {
+    const writes = FakeWebTransport.outgoingUniWrites;
+    return Promise.resolve({
+      write: (chunk: Uint8Array) => {
+        writes.push(chunk);
+        return Promise.resolve();
+      },
+      close: () => Promise.resolve(),
+    } as WritableStreamDefaultWriter<Uint8Array>);
   }
 
   close() {}
@@ -375,5 +404,176 @@ describe('Web map transports', () => {
     expect(transport.state).toBe('open');
     // 未订阅不可靠回调时不启动 datagram 读循环
     expect(FakeWebTransport.datagramReaderCalls).toBe(0);
+  });
+});
+
+/** 注入桩 wasm zstd:装字典动作被记录,字典解码行为由 decode 参数控制。 */
+function stubWasmZstd(decode: (data: Uint8Array) => Uint8Array | null): { installed: Uint8Array[] } {
+  const installed: Uint8Array[] = [];
+  const wasm: WasmZstd = {
+    createDecompressionDict: (content) => {
+      installed.push(content);
+      return { content };
+    },
+    decompressUsingDict: decode,
+  };
+  __setWasmZstdForTests(wasm);
+  return { installed };
+}
+
+/** 构造一条门控下行帧:[varint][DoorControlFrame{dictOffer}]。 */
+function dictOfferFrame(dictionaryId: string, content: Uint8Array): Uint8Array {
+  return encodeFrame(
+    toBinary(
+      DoorControlFrameSchema,
+      create(DoorControlFrameSchema, {
+        payload: {
+          case: 'dictOffer',
+          value: create(DatagramDictOfferSchema, { dictionaryId, content }),
+        },
+      }),
+    ),
+  );
+}
+
+/** 解出上行门控帧的 varint 长度头(测试载荷恒 < 128 字节,单字节头)。 */
+function stripVarintHeader(frame: Uint8Array): Uint8Array {
+  expect(frame[0]).toBeLessThan(0x80);
+  return frame.subarray(1);
+}
+
+/** 向首个 FakeWebTransport 实例推入服务端第 2 条单向流(门控下行),
+ * 返回该流的控制器以便追加帧。 */
+function pushDoorStream(chunks: Uint8Array[]): ReadableStreamDefaultController<Uint8Array> {
+  let doorController!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({
+    start: (controller) => {
+      doorController = controller;
+      chunks.forEach((chunk) => controller.enqueue(chunk));
+    },
+  });
+  FakeWebTransport.uniStreamControllers[0].enqueue(stream);
+  return doorController;
+}
+
+describe('zstd-dict subprotocol (door-control stream + dict datagrams)', () => {
+  it('offers the dict subprotocol only when wasm zstd is ready and keeps WebSocket on the base list', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.stubGlobal('WebTransport', FakeWebTransport);
+    vi.stubGlobal('window', { WebTransport: FakeWebTransport });
+    expect(offeredProtocols()).toEqual([SUBPROTOCOL_ZSTD, SUBPROTOCOL_PLAIN]);
+
+    stubWasmZstd(() => null);
+    expect(offeredProtocols()).toEqual([
+      SUBPROTOCOL_ZSTD_DICT,
+      SUBPROTOCOL_ZSTD,
+      SUBPROTOCOL_PLAIN,
+    ]);
+
+    // WS 候选恒为基线列表:无 datagram 通道,字典套无意义
+    const { events: socketEvents } = events();
+    createWebSocketTransport('wss://example.test/web-map/ws', socketEvents);
+    expect(FakeWebSocket.instances[0].offeredProtocols).toEqual([
+      SUBPROTOCOL_ZSTD,
+      SUBPROTOCOL_PLAIN,
+    ]);
+
+    // WT 候选含字典套,且字典在最前(偏好序)
+    createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    expect(FakeWebTransport.instances[0].offeredProtocols).toEqual([
+      SUBPROTOCOL_ZSTD_DICT,
+      SUBPROTOCOL_ZSTD,
+      SUBPROTOCOL_PLAIN,
+    ]);
+  });
+
+  it('installs the dictionary from the door-control stream and replies DictReady on the first client uni stream', async () => {
+    vi.stubGlobal('WebTransport', FakeWebTransport);
+    vi.stubGlobal('window', { WebTransport: FakeWebTransport });
+    stubWasmZstd(() => text('dict-decoded'));
+    const { log, events: socketEvents } = events();
+    socketEvents.onUnreliableMessage = (data) => log.push(`unreliable:${decode(data)}`);
+    const transport = createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    FakeWebTransport.instances[0].protocol = SUBPROTOCOL_ZSTD_DICT;
+    await flushAsync();
+    expect(transport.state).toBe('open');
+
+    // 服务端第 2 条单向流 = 门控下行:DictOffer → 装字典 → 回 ready
+    const content = new Uint8Array([1, 2, 3, 4]);
+    pushDoorStream([dictOfferFrame('d1', content)]);
+    await flushAsync();
+    expect(transport.state).toBe('open');
+    expect(FakeWebTransport.outgoingUniWrites).toHaveLength(1);
+    const ready = fromBinary(DatagramDictReadySchema, stripVarintHeader(FakeWebTransport.outgoingUniWrites[0]));
+    expect(ready.dictionaryId).toBe('d1');
+
+    // 激活后 datagram 走字典解码路径
+    FakeWebTransport.datagramControllers[0].enqueue(text('compressed-with-dict'));
+    await flushAsync();
+    expect(log).toContain('unreliable:dict-decoded');
+  });
+
+  it('falls back to dictionary-free zstd frames while the dict decode fails (rotation grace)', async () => {
+    vi.stubGlobal('WebTransport', FakeWebTransport);
+    vi.stubGlobal('window', { WebTransport: FakeWebTransport });
+    stubWasmZstd(() => null);
+    const { log, events: socketEvents } = events();
+    socketEvents.onUnreliableMessage = (data) => log.push(`unreliable:${decode(data)}`);
+    const transport = createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    FakeWebTransport.instances[0].protocol = SUBPROTOCOL_ZSTD_DICT;
+    await flushAsync();
+
+    // 字典已装并激活,但其解码恒失败(模拟轮换竞态下用错字典)
+    pushDoorStream([dictOfferFrame('d1', new Uint8Array([9]))]);
+    await flushAsync();
+    expect(FakeWebTransport.outgoingUniWrites).toHaveLength(1);
+
+    // 在途的无字典独立单帧仍能解出(回退 fzstd);垃圾帧按丢包静默丢弃
+    const datagramController = FakeWebTransport.datagramControllers[0];
+    datagramController.enqueue(DG_FRAMES[0]);
+    datagramController.enqueue(new Uint8Array([9, 9, 9]));
+    await flushAsync();
+    expect(log.filter((entry) => entry === `unreliable:${DG_TEXT}`)).toHaveLength(1);
+    expect(log.some((entry) => entry.startsWith('error:'))).toBe(false);
+    expect(transport.state).toBe('open');
+  });
+
+  it('rejects oversized dictionary offers and keeps decoding independent frames', async () => {
+    vi.stubGlobal('WebTransport', FakeWebTransport);
+    vi.stubGlobal('window', { WebTransport: FakeWebTransport });
+    stubWasmZstd(() => text('dict-decoded'));
+    const { log, events: socketEvents } = events();
+    socketEvents.onUnreliableMessage = (data) => log.push(`unreliable:${decode(data)}`);
+    const transport = createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    FakeWebTransport.instances[0].protocol = SUBPROTOCOL_ZSTD_DICT;
+    await flushAsync();
+
+    // 超防御上限(16 KiB)的字典:拒绝安装、不回 ready,会话不动
+    pushDoorStream([dictOfferFrame('d1', new Uint8Array(17 * 1024))]);
+    await flushAsync();
+    expect(FakeWebTransport.outgoingUniWrites).toHaveLength(0);
+
+    // 无激活字典 → datagram 走 fzstd 独立单帧兜底
+    FakeWebTransport.datagramControllers[0].enqueue(DG_FRAMES[0]);
+    await flushAsync();
+    expect(log).toContain(`unreliable:${DG_TEXT}`);
+    expect(transport.state).toBe('open');
+    expect(log.some((entry) => entry.startsWith('error:'))).toBe(false);
+  });
+
+  it('tolerates undecodable door-control frames without tearing down the session', async () => {
+    vi.stubGlobal('WebTransport', FakeWebTransport);
+    vi.stubGlobal('window', { WebTransport: FakeWebTransport });
+    stubWasmZstd(() => null);
+    const { events: socketEvents } = events();
+    const transport = createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    FakeWebTransport.instances[0].protocol = SUBPROTOCOL_ZSTD_DICT;
+    await flushAsync();
+
+    // 门控流损坏:字典丢失只影响压缩率,浏览器端降级不断连
+    pushDoorStream([new Uint8Array([0xff, 0xff, 0xff, 0xff])]);
+    await flushAsync();
+    expect(transport.state).toBe('open');
+    expect(FakeWebTransport.outgoingUniWrites).toHaveLength(0);
   });
 });
