@@ -31,6 +31,7 @@ STAGED_DOOR_DIR="$STAGING_ROOT/src/network/proto/teamviewer/door/v1"
 TARGET_DIR="$OUT_DIR/teamviewer/v1"
 TARGET_DOOR_DIR="$OUT_DIR/teamviewer/door/v1"
 BACKUP_DIR="$OUT_DIR/teamviewer/.v1.backup.$$"
+BACKUP_DOOR_DIR="$OUT_DIR/teamviewer/.door-v1.backup.$$"
 
 cleanup() {
   rm -rf "$STAGING_ROOT"
@@ -39,6 +40,13 @@ cleanup() {
       mv "$BACKUP_DIR" "$TARGET_DIR"
     else
       rm -rf "$BACKUP_DIR"
+    fi
+  fi
+  if [[ -d "$BACKUP_DOOR_DIR" ]]; then
+    if [[ ! -e "$TARGET_DOOR_DIR" ]]; then
+      mv "$BACKUP_DOOR_DIR" "$TARGET_DOOR_DIR"
+    else
+      rm -rf "$BACKUP_DOOR_DIR"
     fi
   fi
 }
@@ -62,6 +70,10 @@ fi
 if [[ -e "$TARGET_DIR" ]]; then
   mv "$TARGET_DIR" "$BACKUP_DIR"
 fi
-mv "$STAGED_DIR" "$TARGET_DIR"
+if [[ -e "$TARGET_DOOR_DIR" ]]; then
+  mv "$TARGET_DOOR_DIR" "$BACKUP_DOOR_DIR"
+fi
+# mv 目录到已存在的非空目录会变成"塞进去"(dst/v1),必须先挪走目标
 mkdir -p "$(dirname "$TARGET_DOOR_DIR")"
+mv "$STAGED_DIR" "$TARGET_DIR"
 mv "$STAGED_DOOR_DIR" "$TARGET_DOOR_DIR"
