@@ -20,8 +20,13 @@ import {
   TabHistorySyncChunkSchema,
   TabHistorySyncMode,
   TabPlayerEntrySchema,
+  UnreliableChannel,
   WireChannel,
   WireEnvelopeSchema,
+  DigestSchema,
+  HandshakeAckSchema,
+  RefreshRequestSchema,
+  ReportRateHintSchema,
 } from './proto/teamviewer/v1/teamviewer_pb';
 
 const codec = new ProtobufNetworkMessageCodec();
@@ -37,27 +42,73 @@ function encodePatch(patch: Parameters<typeof create<typeof PatchSchema>>[1]) {
   return toBinary(WireEnvelopeSchema, envelope);
 }
 
-describe('0.8.1 protobuf protocol', () => {
-  it('sends protocol 0.8.1 in the real binary web-map handshake', () => {
+describe('0.9.0 protobuf protocol', () => {
+  it('sends protocol 0.9.0 in the real binary web-map handshake', () => {
     const binary = codec.encode(buildWebMapHandshake('test-room'));
     const envelope = fromBinary(WireEnvelopeSchema, new Uint8Array(binary));
 
     expect(envelope.payload.case).toBe('webMapHandshakeRequest');
     if (envelope.payload.case !== 'webMapHandshakeRequest') return;
-    expect(envelope.payload.value.networkProtocolVersion).toBe('0.8.1');
+    expect(envelope.payload.value.networkProtocolVersion).toBe('0.9.0');
     expect(envelope.payload.value.roomCode).toBe('test-room');
     // 默认(WS 路径)不声明 datagram 位置能力
     expect(envelope.payload.value.acceptsUnreliablePositions).toBe(false);
+    expect(envelope.payload.value.acceptsChannels).toEqual([]);
   });
 
-  it('declares accepts_unreliable_positions only when requested', () => {
+  it('declares accepts_channels(6) plus the deprecated bool when requested', () => {
     const wtBinary = codec.encode(buildWebMapHandshake('test-room', { acceptsUnreliablePositions: true }));
     const wtEnvelope = fromBinary(WireEnvelopeSchema, new Uint8Array(wtBinary));
-    expect(
-      wtEnvelope.payload.case === 'webMapHandshakeRequest'
-        ? wtEnvelope.payload.value.acceptsUnreliablePositions
-        : undefined,
-    ).toBe(true);
+    expect(wtEnvelope.payload.case).toBe('webMapHandshakeRequest');
+    if (wtEnvelope.payload.case !== 'webMapHandshakeRequest') return;
+    // 双发:新后端归一化去重(两字段都认),alpha.5 前旧后端只认布尔
+    expect(wtEnvelope.payload.value.acceptsUnreliablePositions).toBe(true);
+    expect(wtEnvelope.payload.value.acceptsChannels).toEqual([UnreliableChannel.MOVEMENT]);
+  });
+
+  it('decodes handshake ack downlink receipt, refresh_req, digest and rate hint', () => {
+    const ackEnvelope = create(WireEnvelopeSchema, {
+      channel: WireChannel.WEB_MAP,
+      payload: {
+        case: 'handshakeAck',
+        value: create(HandshakeAckSchema, {
+          ready: true,
+          networkProtocolVersion: '0.9.0',
+          downlinkChannelsAccepted: [UnreliableChannel.MOVEMENT],
+        }),
+      },
+    });
+    const ack = codec.decode(toBinary(WireEnvelopeSchema, ackEnvelope));
+    expect(ack?.type).toBe('handshake_ack');
+    expect((ack as any).downlinkChannelsAccepted).toEqual(['MOVEMENT']);
+
+    const refresh = codec.decode(toBinary(WireEnvelopeSchema, create(WireEnvelopeSchema, {
+      channel: WireChannel.WEB_MAP,
+      payload: {
+        case: 'refreshRequest',
+        value: create(RefreshRequestSchema, { reason: 'digest_mismatch', players: ['p1'] }),
+      },
+    })));
+    expect(refresh?.type).toBe('refresh_req');
+    expect((refresh as any).reason).toBe('digest_mismatch');
+    expect((refresh as any).players).toEqual(['p1']);
+
+    const digest = codec.decode(toBinary(WireEnvelopeSchema, create(WireEnvelopeSchema, {
+      channel: WireChannel.WEB_MAP,
+      payload: { case: 'digest', value: create(DigestSchema, { players: 'aa', entities: 'bb' }) },
+    })));
+    expect(digest?.type).toBe('digest');
+    expect((digest as any).players).toBe('aa');
+
+    const hint = codec.decode(toBinary(WireEnvelopeSchema, create(WireEnvelopeSchema, {
+      channel: WireChannel.WEB_MAP,
+      payload: {
+        case: 'reportRateHint',
+        value: create(ReportRateHintSchema, { reportIntervalTicks: 2, broadcastHz: 20 }),
+      },
+    })));
+    expect(hint?.type).toBe('report_rate_hint');
+    expect((hint as any).reportIntervalTicks).toBe(2);
   });
 
   it('filters unreliable position upserts to ids already known from the reliable roster', () => {

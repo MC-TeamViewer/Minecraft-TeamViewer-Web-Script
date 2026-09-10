@@ -15,6 +15,7 @@ import {
   TabHistorySubscribeRequestSchema,
   TabHistorySyncMode,
   TabHistorySyncRequestSchema,
+  UnreliableChannel,
   WaypointsDeleteSchema,
   WebMapCommandSchema,
   WebMapHandshakeRequestSchema,
@@ -356,6 +357,11 @@ export function buildWebMapHandshake(
   roomCode: string,
   options?: { acceptsUnreliablePositions?: boolean },
 ): WebMapOutboundPacket {
+  // 下行消费声明:0.9.0 用 accepts_channels(6);deprecated 的
+  // accepts_unreliable_positions(5) 同时下发——alpha.5 之前的后端只认旧
+  // 布尔,新后端对两字段归一化去重(protocol_compat
+  // accepts_unreliable_channels),双发对两代服务端都安全。
+  const acceptsMovement = options?.acceptsUnreliablePositions === true;
   return createWebMapEnvelope({
     case: 'webMapHandshakeRequest',
     value: create(WebMapHandshakeRequestSchema, {
@@ -363,9 +369,8 @@ export function buildWebMapHandshake(
       minimumCompatibleNetworkProtocolVersion: ADMIN_MIN_COMPATIBLE_NETWORK_PROTOCOL_VERSION,
       localProgramVersion: LOCAL_PROGRAM_VERSION,
       roomCode: normalizeRoomCode(roomCode),
-      // 仅 WebTransport 且浏览器提供 datagram 通道时声明;服务端还会自行校验
-      // datagram 能力。旧服务端忽略此字段,继续下发全量可靠位置
-      acceptsUnreliablePositions: options?.acceptsUnreliablePositions === true,
+      acceptsChannels: acceptsMovement ? [UnreliableChannel.MOVEMENT] : [],
+      acceptsUnreliablePositions: acceptsMovement,
     }),
   });
 }

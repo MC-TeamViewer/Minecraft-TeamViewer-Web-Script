@@ -1,6 +1,7 @@
 import { fromBinary, toBinary } from '@bufbuild/protobuf';
 import type { WebMapInboundPacket } from './networkSchemas';
 import {
+  UnreliableChannel,
   WireEnvelopeSchema,
   type WireEnvelope,
 } from './proto/teamviewer/v1/teamviewer_pb';
@@ -229,6 +230,10 @@ export class ProtobufNetworkMessageCodec implements NetworkMessageCodec {
           entityTimeoutSec: envelope.payload.value.entityTimeoutSec,
           battleChunkTimeoutSec: envelope.payload.value.battleChunkTimeoutSec,
           tabHistory: envelope.payload.value.tabHistory,
+          // 下行消费回执(alpha.6 字段 20):含 MOVEMENT = 服务端确认会向本
+          // 连接下发 movement datagram;枚举值转可读名供状态/调试展示
+          downlinkChannelsAccepted: envelope.payload.value.downlinkChannelsAccepted
+            .map((value) => UnreliableChannel[value] ?? String(value)),
         } as WebMapInboundPacket;
       case 'pong':
         return {
@@ -258,7 +263,38 @@ export class ProtobufNetworkMessageCodec implements NetworkMessageCodec {
           ...envelope.payload.value,
           finalChunk: envelope.payload.value.final,
         } as WebMapInboundPacket;
+      // 0.9.0 起后端会向 WebMap 下发的三类载荷(此前静默落入 null):
+      case 'refreshRequest':
+        // 服务端要求客户端刷新指定对象(摘要失配/数据过期):由 wsClient
+        // 映射到 resync 全量刷新,忽略会导致数据滞留
+        return {
+          type: 'refresh_req',
+          reason: envelope.payload.value.reason,
+          serverTime: envelope.payload.value.serverTime,
+          players: envelope.payload.value.players,
+          entities: envelope.payload.value.entities,
+          battleChunks: envelope.payload.value.battleChunks,
+        } as WebMapInboundPacket;
+      case 'digest':
+        // 快照一致性摘要:客户端侧校验本期未实现,仅识别载荷便于调试观测;
+        // 失配时服务端会主动发 refresh_req 兜底自愈
+        return {
+          type: 'digest',
+          players: envelope.payload.value.players,
+          entities: envelope.payload.value.entities,
+          waypoints: envelope.payload.value.waypoints,
+        } as WebMapInboundPacket;
+      case 'reportRateHint':
+        // 上报频率提示:WebMap 连接不上报位置,仅识别
+        return {
+          type: 'report_rate_hint',
+          reportIntervalTicks: envelope.payload.value.reportIntervalTicks,
+          broadcastHz: envelope.payload.value.broadcastHz,
+          reason: envelope.payload.value.reason,
+        } as WebMapInboundPacket;
       default:
+        // playerDirectory/playerRelation chunk(脚本不发起查询)、
+        // bulk 系(管理端大内容)等:脚本消费范围外,保持忽略
         return null;
     }
   }

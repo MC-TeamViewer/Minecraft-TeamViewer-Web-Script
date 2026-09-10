@@ -1440,6 +1440,29 @@ export function createWebMapWsClient(deps: WsClientDeps) {
           return;
         }
 
+        // 服务端要求刷新(0.9.0 refresh_req):摘要失配/数据过期时到达,
+        // 忽略会导致指定对象数据滞留——映射到既有 resync 全量刷新自愈
+        if (payload?.type === 'refresh_req') {
+          const refresh = payload as Record<string, unknown>;
+          if (isDebugEnabled()) {
+            const counts = [
+              Array.isArray(refresh.players) ? `${refresh.players.length}p` : null,
+              Array.isArray(refresh.entities) ? `${refresh.entities.length}e` : null,
+              Array.isArray(refresh.battleChunks) ? `${refresh.battleChunks.length}c` : null,
+            ].filter(Boolean).join('/');
+            console.debug('[TeamViewRelay] refresh_req', String(refresh.reason || ''), counts, '→ resync');
+          }
+          requestResync(`refresh_req:${String(refresh.reason || 'server')}`);
+          return;
+        }
+
+        // digest / report_rate_hint:识别即可(前者客户端校验本期未实现,
+        // 服务端 refresh_req 兜底;后者 WebMap 不上报位置),不落入 apply 路径
+        if (payload?.type === 'digest' || payload?.type === 'report_rate_hint') {
+          emitStatus();
+          return;
+        }
+
         currentStage = `apply_${String(payload?.type || 'message')}`;
         const changeSet = applyWebMapDeltaMessage(payload, decodeMs);
         if (changeSet) {
