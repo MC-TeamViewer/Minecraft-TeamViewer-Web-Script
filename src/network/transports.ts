@@ -405,22 +405,30 @@ export function createWebTransportAdapter(url: string, events: WebMapTransportEv
 
       // 门控上行(客户端第 1 条单向流):字典安装完回执 DatagramDictReady。
       // 分帧同应用流([varint][payload]),载荷为 DoorControlFrame protobuf。
-      // +zstd-dict 套且 wasm 可用时才开流;其余情况服务端永远不会收到
-      // ready,其 datagram 保持无字典压缩(zstd 套语义),链路照常。
+      // 合同铁律:客户端单向流全生命周期只有第 1 条,轮换产生的后续 ready
+      // 帧写同一条流(绝不重开——第 2 条起客户端单向流一律违规断连)。
+      // 开流失败时字典保持未确认,服务端 datagram 维持独立压缩(zstd 套
+      // 语义),链路照常;流一旦开过就不再重开,写失败等同放弃字典回执。
       const readyFrame = (dictionaryId: string): Uint8Array => {
         const payload = toBinary(DatagramDictReadySchema, create(DatagramDictReadySchema, { dictionaryId }));
         return frameWithVarintLength(payload);
       };
-      const sendDictReady = async (dictionaryId: string) => {
-        try {
-          // TS DOM 库把返回类型标成 WritableStream;规范(与浏览器实现)给的是
-          // writer 本体,cast 对齐规范形状。
-          const writer = (await session!.createUnidirectionalStream()) as unknown as WritableStreamDefaultWriter<Uint8Array>;
-          await writer.write(readyFrame(dictionaryId));
-          await writer.close();
-        } catch {
-          // 门控上行开不出来:字典保持未确认,服务端 datagram 维持独立压缩
-        }
+      let doorUplinkWriter: WritableStreamDefaultWriter<Uint8Array> | null = null;
+      let doorUplinkEverOpened = false;
+      let doorUplinkChain: Promise<void> = Promise.resolve();
+      const sendDictReady = (dictionaryId: string) => {
+        doorUplinkChain = doorUplinkChain.then(async () => {
+          try {
+            if (!doorUplinkWriter) {
+              if (doorUplinkEverOpened) return;
+              doorUplinkWriter = (await session!.createUnidirectionalStream()) as unknown as WritableStreamDefaultWriter<Uint8Array>;
+              doorUplinkEverOpened = true;
+            }
+            await doorUplinkWriter.write(readyFrame(dictionaryId));
+          } catch {
+            doorUplinkWriter = null;
+          }
+        });
       };
 
       const incomingReader = session.incomingUnidirectionalStreams.getReader();

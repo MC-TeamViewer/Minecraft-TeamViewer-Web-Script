@@ -114,6 +114,7 @@ afterEach(() => {
   FakeWebTransport.datagramReaderCalls = 0;
   FakeWebTransport.uniStreamControllers.length = 0;
   FakeWebTransport.outgoingUniWrites.length = 0;
+  FakeWebTransport.outgoingUniStreamCount = 0;
   __resetWasmZstdForTests();
 });
 
@@ -123,6 +124,7 @@ class FakeWebTransport {
   static datagramReaderCalls = 0;
   static uniStreamControllers: ReadableStreamDefaultController<ReadableStream<Uint8Array>>[] = [];
   static outgoingUniWrites: Uint8Array[] = [];
+  static outgoingUniStreamCount = 0;
   ready = Promise.resolve();
   closed = new Promise<never>(() => {});
   protocol = '';
@@ -178,6 +180,7 @@ class FakeWebTransport {
 
   // transports.ts 按规范形状把返回值 cast 成 writer;测试桩直接给 writer 形状
   createUnidirectionalStream(): Promise<WritableStreamDefaultWriter<Uint8Array>> {
+    FakeWebTransport.outgoingUniStreamCount += 1;
     const writes = FakeWebTransport.outgoingUniWrites;
     return Promise.resolve({
       write: (chunk: Uint8Array) => {
@@ -500,12 +503,22 @@ describe('zstd-dict subprotocol (door-control stream + dict datagrams)', () => {
 
     // 服务端第 2 条单向流 = 门控下行:DictOffer → 装字典 → 回 ready
     const content = new Uint8Array([1, 2, 3, 4]);
-    pushDoorStream([dictOfferFrame('d1', content)]);
+    const doorController = pushDoorStream([dictOfferFrame('d1', content)]);
     await flushAsync();
     expect(transport.state).toBe('open');
     expect(FakeWebTransport.outgoingUniWrites).toHaveLength(1);
     const ready = fromBinary(DatagramDictReadySchema, stripVarintHeader(FakeWebTransport.outgoingUniWrites[0]));
     expect(ready.dictionaryId).toBe('d1');
+
+    // 字典轮换:第 2 个 ready 写同一条门控上行流(绝不重开——客户端
+    // 单向流第 2 条起一律违规)
+    doorController.enqueue(dictOfferFrame('d2', new Uint8Array([5, 6])));
+    await flushAsync();
+    expect(FakeWebTransport.outgoingUniWrites).toHaveLength(2);
+    expect(FakeWebTransport.outgoingUniStreamCount).toBe(1);
+    expect(
+      fromBinary(DatagramDictReadySchema, stripVarintHeader(FakeWebTransport.outgoingUniWrites[1])).dictionaryId,
+    ).toBe('d2');
 
     // 激活后 datagram 走字典解码路径
     FakeWebTransport.datagramControllers[0].enqueue(text('compressed-with-dict'));
