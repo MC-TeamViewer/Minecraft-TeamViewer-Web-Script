@@ -1518,8 +1518,17 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       }
     };
 
+    // 迟到的旧会话回调守卫:reconnect() 竞态下,被替换适配器的 onClose 在
+    // 新会话建立后才到达(WT closeSession 经 setTimeout 0 回放,WS 由 socket
+    // 异步关闭触发)。回调若无条件清空 transport/快照状态,会把新会话变成
+    // 孤儿——只开流不发握手,服务端 10s 后告警 client silent(2026-09-11
+    // 生产抓包实证)。事件到达时 transport 已不指向本会话适配器即整体忽略。
+    let sessionTransport: WebMapTransport | null = null;
+    const staleSession = () => sessionTransport !== null && transport !== sessionTransport;
+
     const events = {
       onOpen: () => {
+        if (staleSession()) return;
         wsConnected = false;
         lastErrorText = null;
         try {
@@ -1533,12 +1542,15 @@ export function createWebMapWsClient(deps: WsClientDeps) {
         emitStatus();
       },
       onMessage: (data: Uint8Array) => {
+        if (staleSession()) return;
         void handlePayload(data);
       },
       onUnreliableMessage: (data: Uint8Array) => {
+        if (staleSession()) return;
         handleUnreliablePayload(data);
       },
       onError: (message: string) => {
+        if (staleSession()) return;
         wsConnected = false;
         if (!lastErrorText) lastErrorText = message;
         if (isDebugEnabled()) {
@@ -1555,6 +1567,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
         emitStatus();
       },
       onClose: (details: WebMapTransportClose) => {
+        if (staleSession()) return;
         const event = {
           code: Number(details.code ?? 1006),
           reason: String(details.reason || ''),
@@ -1585,10 +1598,10 @@ export function createWebMapWsClient(deps: WsClientDeps) {
 
     if (requestedTransport === 'webtransport') {
       transportKind = 'webtransport';
-      transport = createWebTransportAdapter(wtUrl, events);
+      transport = sessionTransport = createWebTransportAdapter(wtUrl, events);
     } else {
       transportKind = 'websocket';
-      transport = createWebSocketTransport(config.ADMIN_WS_URL, events);
+      transport = sessionTransport = createWebSocketTransport(config.ADMIN_WS_URL, events);
       webMapWs = (transport as unknown as { socket: WebSocket | null }).socket;
     }
     emitStatus();

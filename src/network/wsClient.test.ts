@@ -188,3 +188,27 @@ describe('Tab history update storm control', () => {
     expect(changes[0].upsertIds.tabHistory).toEqual([uuid]);
   });
 });
+
+describe('Reconnect race against stale transport events', () => {
+  it('keeps the new session when the replaced transport closes late', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const { client, socket } = createClient('full');
+    await handshake(socket);
+    expect(client.isWsOpen()).toBe(true);
+
+    // reconnect():旧适配器被 close,新会话立即建立;旧 socket 的 onClose
+    // 事件随后才异步到达(生产中为 WT closeSession 的 setTimeout 0 回放)
+    client.reconnect();
+    const replacement = FakeWebSocket.instances.at(-1)!;
+    replacement.onopen?.();
+    expect(client.isWsOpen()).toBe(true);
+
+    socket.onclose?.({ code: 1000, reason: '', wasClean: true });
+    expect(client.isWsOpen()).toBe(true);
+
+    // 新会话照常工作:握手 ack 后命令通道可用
+    await handshake(replacement);
+    replacement.onclose?.({ code: 1006, reason: '', wasClean: false });
+    expect(client.isWsOpen()).toBe(false);
+  });
+});
