@@ -59,11 +59,51 @@ export function preloadZstdDictSupport(): void {
   preloadWasmZstd();
 }
 
+/** 协议 token → WT URL query 的短名模式(与服务端 Suite::from_query_value
+ * 对齐):plain / zstd / zstd-dict。 */
+export function suiteQueryValue(suite: string): string {
+  if (suite === SUBPROTOCOL_ZSTD_DICT) return 'zstd-dict';
+  if (suite === SUBPROTOCOL_ZSTD) return 'zstd';
+  return 'plain';
+}
+
+/** WT 门的压缩套经 URL query 声明(`?suite=<plain|zstd|zstd-dict>`)。
+ * Chromium 不把 `WT-Protocol` 响应回执暴露到 `session.protocol`(2026-09-11
+ * 生产抓包实证:裸 token 回执在线、会话建立,脚本仍读到空串,全部下行消息
+ * 按 plain 解失败),响应头协商在浏览器侧断裂——套别只能随建连 URL 显式
+ * 声明,服务端按 query 择套且不指定默认 zstd-dict(见后端 web_transport.rs)。
+ * suite 显式传入:调用方与装配逻辑共用同一建连快照;URL 已带 suite= 参数
+ * 则原样返回(手输 URL 强制指定套时不覆盖、不重复)。 */
+export function withSuiteQuery(url: string, suite: string = offeredProtocols()[0]): string {
+  if (/(^|[?&])suite=/.test(url)) return url;
+  const separator = url.includes('?') ? '&' : '?';
+  return `${url}${separator}suite=${encodeURIComponent(suiteQueryValue(suite))}`;
+}
+
+/** 从 WT 建连 URL 解析装配套(与 suiteQueryValue/服务端默认对齐):无参数
+ * 或不可识别值 → zstd-dict,与服务端「不指定默认压缩率最高套」一致。装配
+ * 与服务端择套读同一个 URL,两端必然一致。 */
+export function suiteFromWtUrl(url: string): string {
+  const match = /[?&]suite=([^&]*)/.exec(url);
+  switch (match ? decodeURIComponent(match[1]).trim() : '') {
+    case 'plain':
+      return SUBPROTOCOL_PLAIN;
+    case 'zstd':
+      return SUBPROTOCOL_ZSTD;
+    case 'zstd-dict':
+      return SUBPROTOCOL_ZSTD_DICT;
+    default:
+      return SUBPROTOCOL_ZSTD_DICT;
+  }
+}
+
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 const MAX_VARINT_HEADER_BYTES = 4;
 
-// TS DOM 类型尚未收录 WebTransport 的协议协商(浏览器实现中,Chromium
-// issue 435589295):选项先行传入,浏览器落地即自动激活,空回显按 plain。
+// TS DOM 类型尚未收录 WebTransport 的协议协商选项(Chromium issue
+// 435589295)。protocols 照传:Chrome 将其转成 wt-available-protocols 请求头
+// (服务端作 query 缺失时的兼容回落);`protocol` 回执属性 Chromium 未暴露,
+// 不作装配依据(见 withSuiteQuery 注释),声明保留仅为未来语义落地。
 declare global {
   interface WebTransport {
     readonly protocol: string;
@@ -330,7 +370,15 @@ export function createWebTransportAdapter(url: string, events: WebMapTransportEv
     setTimeout(() => events.onClose({ code, reason, wasClean: true }), 0);
   }
 
-  session = supportsWebTransport() ? new WebTransport(url, { protocols: offeredProtocols() }) : null;
+  // 最终建连 URL 是套协商的唯一事实源:快照首选项拼进 query,装配再从同一
+  // URL 解析回套——两端读同一字符串,必然一致;URL 已显式带 suite(手输调试
+  // 强制 plain 等)则原样尊重。protocols 选项照传:Chrome 把它转成
+  // wt-available-protocols 请求头,服务端不读它(query 唯一权威),仅在未来
+  // 浏览器实现 WT-Protocol 协商语义后自动对齐。
+  const offered = offeredProtocols();
+  const sessionUrl = withSuiteQuery(url, offered[0]);
+  const sessionSuite = suiteFromWtUrl(sessionUrl);
+  session = supportsWebTransport() ? new WebTransport(sessionUrl, { protocols: offered }) : null;
   if (!session) {
     state = 'closed';
     closed = true;
@@ -349,17 +397,18 @@ export function createWebTransportAdapter(url: string, events: WebMapTransportEv
   void session.ready.then(async () => {
     if (closed) return;
     try {
-      // extended CONNECT 回执的协议值即压缩套确认;浏览器尚未实现该头时为
-      // 空串,按 plain 行为。压缩为单向语义:仅下行(服务端→客户端)压缩。
-      const negotiated = session!.protocol;
-      const zstd = negotiated === SUBPROTOCOL_ZSTD || negotiated === SUBPROTOCOL_ZSTD_DICT;
+      // 压缩套按建连时声明进 URL 的 sessionSuite 装配——Chromium 不把
+      // WT-Protocol 回执暴露到 session.protocol(恒空串,2026-09-11 生产
+      // 抓包实证),回执不能作为装配依据;服务端按同一 URL query 择套,两端
+      // 由同一快照保证一致。压缩为单向语义:仅下行(服务端→客户端)压缩。
+      const zstd = sessionSuite === SUBPROTOCOL_ZSTD || sessionSuite === SUBPROTOCOL_ZSTD_DICT;
       const streamDecoder = zstd ? new ZstdStreamDecoder((data) => events.onMessage(data)) : null;
 
       // +zstd-dict 套:服务端会经门控流(服务端第 2 条单向流)下发
       // DatagramDictOffer,字典安装完回 DatagramDictReady 后其 datagram 才
       // 开始用字典压缩。fzstd 不认字典帧,wasm zstd 未就绪时把字典帧按
       // 丢包丢弃(可靠流低频保底兜住位置),ready 后自动恢复全量解码。
-      const wasmZstd = negotiated === SUBPROTOCOL_ZSTD_DICT ? getWasmZstdSync() : null;
+      const wasmZstd = sessionSuite === SUBPROTOCOL_ZSTD_DICT ? getWasmZstdSync() : null;
       const dictStates = new Map<string, WasmZstdDict>();
       let activeDictId: string | null = null;
       const decodeDatagram = (data: Uint8Array): Uint8Array | null => {
@@ -451,7 +500,7 @@ export function createWebTransportAdapter(url: string, events: WebMapTransportEv
               continue;
             }
             // 后续流:门控下行,仅字典套消费
-            if (negotiated !== SUBPROTOCOL_ZSTD_DICT) continue;
+            if (sessionSuite !== SUBPROTOCOL_ZSTD_DICT) continue;
             void pumpDoorControlStream(incoming, wasmZstd, dictStates, {
               onInstalled: (dictionaryId, ok) => {
                 if (!ok) return;
