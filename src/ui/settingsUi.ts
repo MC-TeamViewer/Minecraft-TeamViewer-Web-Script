@@ -952,6 +952,20 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     state.mark.color = getConfiguredTeamColor(String(state.mark.team || 'neutral'));
   }
 
+  /**
+   * 只同步连接页四项与配置列表,不动其它页表单、不清其它页 dirty 标志:
+   * 配置的切换/增删不该把用户在显示页/标记页改到一半的内容静默回滚。
+   */
+  function syncConnectionFormFromConfig(config: Record<string, any>) {
+    state.form.SERVER_URL = String(config.SERVER_URL ?? '');
+    state.form.ROOM_CODE = String(config.ROOM_CODE ?? '');
+    state.form.RECONNECT_INTERVAL_MS = String(config.RECONNECT_INTERVAL_MS ?? '1000');
+    state.form.TARGET_DIMENSION = String(config.TARGET_DIMENSION ?? 'minecraft:overworld');
+    state.profiles = Array.isArray(config.SERVER_PROFILES) ? config.SERVER_PROFILES.slice() : [];
+    state.activeProfileId = String(config.ACTIVE_SERVER_PROFILE_ID ?? '');
+    state.dirty.connection = false;
+  }
+
   function readFormCandidate(config: Record<string, any>) {
     return {
       ...config,
@@ -1158,6 +1172,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     isMounted,
     updateStatus,
     fillFormFromConfig,
+    syncConnectionFormFromConfig,
     readFormCandidate,
     refreshPlayerSelector,
     refreshMapPlayerList,

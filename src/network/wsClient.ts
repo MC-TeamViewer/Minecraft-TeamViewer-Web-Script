@@ -240,7 +240,6 @@ export function createEmptyWebMapSnapshot() {
 
 export function createWebMapWsClient(deps: WsClientDeps) {
   const messageCodec = new ProtobufNetworkMessageCodec();
-  let webMapWs: WebSocket | null = null;
   let transport: WebMapTransport | null = null;
   let transportKind: 'websocket' | 'webtransport' = 'websocket';
   let wsConnected = false;
@@ -1254,7 +1253,6 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       transport.close();
       transport = null;
     }
-    webMapWs = null;
     wsConnected = false;
     if (reconnectTimer !== null) {
       try { clearTimeout(reconnectTimer); } catch (_) {}
@@ -1604,7 +1602,6 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     } else {
       transportKind = 'websocket';
       transport = sessionTransport = createWebSocketTransport(serverUrl, events);
-      webMapWs = (transport as unknown as { socket: WebSocket | null }).socket;
     }
     emitStatus();
   }

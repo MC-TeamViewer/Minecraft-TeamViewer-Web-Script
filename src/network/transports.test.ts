@@ -267,14 +267,6 @@ describe('Web map transports', () => {
     expect(log).toEqual(['open', `message:${decode(STREAM_CHUNKS[0])}`]);
   });
 
-  it('normalizes only valid HTTPS WebTransport URLs', async () => {
-    const { normalizeWebTransportUrl } = await import('../utils/overlayUtils');
-    expect(normalizeWebTransportUrl('http://example.test/web-map/wt')).toBe('');
-    expect(normalizeWebTransportUrl('https://example.test:8766/web-map/wt')).toBe(
-      'https://example.test:8766/web-map/wt',
-    );
-  });
-
   it('closes immediately when WebTransport is unavailable and does not fall back', async () => {
     vi.stubGlobal('WebTransport', undefined);
     expect(supportsWebTransport()).toBe(false);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CONFIG } from '../constants';
+import { DEFAULT_CONFIG, SERVER_PROFILE_LIMIT } from '../constants';
 import {
   filterMapPlayerList,
   normalizeServerUrl,
@@ -196,5 +196,21 @@ describe('sanitizeConfig server profiles', () => {
       ACTIVE_SERVER_PROFILE_ID: 'missing',
     });
     expect(next.ACTIVE_SERVER_PROFILE_ID).toBe('');
+  });
+
+  it('caps saved profiles at the configured limit', () => {
+    const profiles = Array.from({ length: 25 }, (_, index) => ({
+      id: `p${index}`,
+      name: `配置 ${index}`,
+      url: 'wss://host.test/web-map/ws',
+    }));
+    const next = sanitizeConfig({ SERVER_PROFILES: profiles });
+    expect(next.SERVER_PROFILES).toHaveLength(SERVER_PROFILE_LIMIT);
+    expect(next.SERVER_PROFILES[0].id).toBe('p0');
+  });
+
+  it('recognizes bracketed IPv6 loopback as a local host', () => {
+    expect(normalizeServerUrl('ws://[::1]:8765/web-map/ws')).toBe('ws://[::1]:8765/web-map/ws');
+    expect(transportKindFromUrl('ws://[::1]:8765/web-map/ws')).toBe('websocket');
   });
 });

@@ -1539,19 +1539,27 @@ import { createSettingsUi } from './ui/settingsUi';
     }
   }
 
-  function syncSettingsFormFromConfig() {
-    settingsUi.fillFormFromConfig(CONFIG, (team) => getConfiguredTeamColor(team, CONFIG));
-  }
-
   function connectionValuesOf(url: string, roomCode: string, reconnectMs: number, dimension: string) {
     return `${url}|${roomCode}|${reconnectMs}|${dimension}`;
   }
 
-  // 切配置即切服务器:写入四项工作字段 → 存储 → 表单刷新 → 重连
+  // 切配置即切服务器:写入四项工作字段 → 存储 → 连接表单刷新 → 重连。
+  // 重选当前活跃配置 = 把工作值恢复为该配置(有差异才动作,避免白折腾会话)
   function applyServerProfile(profileId: string) {
     const profiles = Array.isArray(CONFIG.SERVER_PROFILES) ? CONFIG.SERVER_PROFILES : [];
     const profile = profiles.find((item: ServerProfile) => item.id === profileId);
     if (!profile) return;
+    if (profile.id === CONFIG.ACTIVE_SERVER_PROFILE_ID) {
+      const current = connectionValuesOf(CONFIG.SERVER_URL, CONFIG.ROOM_CODE, CONFIG.RECONNECT_INTERVAL_MS, CONFIG.TARGET_DIMENSION);
+      const reconnectMs = Number(profile.reconnectIntervalMs);
+      const profileValues = connectionValuesOf(
+        profile.url,
+        normalizeRoomCode(profile.roomCode),
+        Number.isFinite(reconnectMs) ? Math.max(200, Math.min(60000, Math.round(reconnectMs))) : DEFAULT_CONFIG.RECONNECT_INTERVAL_MS,
+        normalizeDimension(profile.targetDimension) || DEFAULT_CONFIG.TARGET_DIMENSION,
+      );
+      if (current === profileValues) return;
+    }
     CONFIG.ACTIVE_SERVER_PROFILE_ID = profile.id;
     CONFIG.SERVER_URL = profile.url;
     CONFIG.ROOM_CODE = normalizeRoomCode(profile.roomCode);
@@ -1561,10 +1569,12 @@ import { createSettingsUi } from './ui/settingsUi';
       : DEFAULT_CONFIG.RECONNECT_INTERVAL_MS;
     CONFIG.TARGET_DIMENSION = normalizeDimension(profile.targetDimension) || DEFAULT_CONFIG.TARGET_DIMENSION;
     saveConfigToStorage();
-    syncSettingsFormFromConfig();
+    syncConnectionFormFromConfig();
     lastErrorText = null;
     wsClient?.reconnect();
     updateUiStatus();
+    // updateUiStatus 会覆写 statusText,提示须在其后写才可见
+    settingsUi.updateStatus(`状态: 已切换到配置「${profile.name}」`);
   }
 
   function saveServerProfileAsNew() {
@@ -1578,7 +1588,7 @@ import { createSettingsUi } from './ui/settingsUi';
     let host = '';
     try { host = new URL(candidate.SERVER_URL).host; } catch (_) { /* 名称建议仅尽力而为 */ }
     const suggestedName = candidate.ROOM_CODE && candidate.ROOM_CODE !== 'default' ? candidate.ROOM_CODE : host;
-    const rawName = window.prompt('保存连接配置，请输入名称：', suggestedName || '');
+    const rawName = PAGE.prompt('保存连接配置，请输入名称：', suggestedName || '');
     if (rawName === null) return;
     const name = String(rawName).trim().slice(0, 32);
     if (!name) {
@@ -1603,29 +1613,30 @@ import { createSettingsUi } from './ui/settingsUi';
     CONFIG.RECONNECT_INTERVAL_MS = profile.reconnectIntervalMs;
     CONFIG.TARGET_DIMENSION = profile.targetDimension;
     saveConfigToStorage();
-    syncSettingsFormFromConfig();
+    syncConnectionFormFromConfig();
     lastErrorText = null;
     // 表单值与当前连接一致时不折腾会话
     if (connectionValuesOf(CONFIG.SERVER_URL, CONFIG.ROOM_CODE, CONFIG.RECONNECT_INTERVAL_MS, CONFIG.TARGET_DIMENSION) !== previous) {
       wsClient?.reconnect();
     }
-    settingsUi.updateStatus(`状态: 已保存连接配置「${name}」`);
     updateUiStatus();
+    settingsUi.updateStatus(`状态: 已保存连接配置「${name}」`);
   }
 
   function deleteServerProfile(profileId: string) {
     const profiles = Array.isArray(CONFIG.SERVER_PROFILES) ? CONFIG.SERVER_PROFILES : [];
     const profile = profiles.find((item: ServerProfile) => item.id === profileId);
     if (!profile) return;
-    if (!window.confirm(`删除连接配置「${profile.name}」？`)) return;
+    if (!PAGE.confirm(`删除连接配置「${profile.name}」？`)) return;
     CONFIG.SERVER_PROFILES = profiles.filter((item: ServerProfile) => item.id !== profileId);
     if (CONFIG.ACTIVE_SERVER_PROFILE_ID === profileId) {
       CONFIG.ACTIVE_SERVER_PROFILE_ID = '';
     }
     saveConfigToStorage();
-    syncSettingsFormFromConfig();
+    syncConnectionFormFromConfig();
     lastErrorText = null;
     updateUiStatus();
+    settingsUi.updateStatus(`状态: 已删除连接配置「${profile.name}」`);
   }
 
   const settingsUi = createSettingsUi({

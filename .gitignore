@@ -19,3 +19,4 @@ dist/
 .vite/
 build-artifacts/
 src/network/proto/
+.zcode/

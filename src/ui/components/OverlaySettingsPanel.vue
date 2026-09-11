@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { stringifyDebugJson } from '../../utils/debugJson';
-import { filterMapPlayerList } from '../../utils/overlayUtils';
+import { filterMapPlayerList, normalizeServerUrl, transportKindFromUrl } from '../../utils/overlayUtils';
 
 type PlayerOption = {
   playerId: string;
@@ -382,14 +382,33 @@ function saveConnectionSettings() {
   props.state.dirty.connection = false;
 }
 
-// 传输方式只由 URL 前缀决定,这里仅做展示
+// 传输方式只由 URL 前缀决定,这里仅做展示;判定逻辑与 wsClient 同源
 const connectionTransportLabel = computed(() => {
-  try {
-    const protocol = new URL(String(props.state.form.SERVER_URL || '').trim()).protocol.toLowerCase();
-    if (protocol === 'ws:' || protocol === 'wss:') return 'WebSocket';
-    if (protocol === 'https:') return 'WebTransport';
-  } catch (_) { /* 输入未成形时不显示 */ }
+  const kind = transportKindFromUrl(String(props.state.form.SERVER_URL || '').trim());
+  if (kind === 'websocket') return 'WebSocket';
+  if (kind === 'webtransport') return 'WebTransport';
   return '';
+});
+
+// 连接页输入了无法识别的地址:拒绝应用(应用路径会把非法值静默换成默认值)
+const serverUrlInvalid = computed(() => {
+  const raw = String(props.state.form.SERVER_URL || '').trim();
+  return raw.length > 0 && !normalizeServerUrl(raw);
+});
+
+// 活跃配置与当前工作值的差异提示(应用连接设置只改工作值,不回写配置)
+const activeProfileDivergence = computed(() => {
+  const profile = props.state.profiles.find((item) => item.id === props.state.activeProfileId);
+  if (!profile) return '';
+  const reconnectMs = Number(props.state.form.RECONNECT_INTERVAL_MS);
+  const normalizedReconnect = Number.isFinite(reconnectMs)
+    ? Math.max(200, Math.min(60000, Math.round(reconnectMs)))
+    : Number.NaN;
+  const diverged = String(props.state.form.SERVER_URL ?? '') !== profile.url
+    || String(props.state.form.ROOM_CODE ?? '') !== profile.roomCode
+    || normalizedReconnect !== profile.reconnectIntervalMs
+    || String(props.state.form.TARGET_DIMENSION ?? '') !== profile.targetDimension;
+  return diverged ? profile.name : '';
 });
 
 function onProfileSelected(event: Event) {
@@ -969,7 +988,9 @@ function formatDimensionBucket(item: {
       <div class="n-row full-width">
         <label>服务器 URL</label>
         <input v-model="state.form.SERVER_URL" @input="markConnectionDirty" id="nodemc-overlay-server-url" type="text" placeholder="wss://host/web-map/ws 或 https://host:8766/web-map/wt" />
-        <div v-if="connectionTransportLabel" class="n-section-copy" style="margin: 0;">连接方式：{{ connectionTransportLabel }}（由 URL 前缀决定）</div>
+        <div v-if="serverUrlInvalid" class="n-section-copy" style="margin: 0; color: #b91c1c;">无法识别的地址：需要 ws://、wss:// 或 https:// 前缀</div>
+        <div v-else-if="connectionTransportLabel" class="n-section-copy" style="margin: 0;">连接方式：{{ connectionTransportLabel }}（由 URL 前缀决定）</div>
+        <div v-if="activeProfileDivergence" class="n-section-copy" style="margin: 0; color: #b45309;">当前参数与配置「{{ activeProfileDivergence }}」不一致；应用连接设置不会回写该配置</div>
       </div>
       <div class="n-row">
         <label>房间号 Room Code</label>
@@ -985,7 +1006,7 @@ function formatDimensionBucket(item: {
       </div>
     </div>
     <div class="n-btns">
-      <button id="nodemc-overlay-save-connection" type="button" class="n-btn-primary" :disabled="!state.dirty.connection" @click="saveConnectionSettings">应用连接设置</button>
+      <button id="nodemc-overlay-save-connection" type="button" class="n-btn-primary" :disabled="!state.dirty.connection || serverUrlInvalid" @click="saveConnectionSettings">应用连接设置</button>
       <button id="nodemc-overlay-refresh-connection" type="button" class="n-btn-ghost" @click="actions.onRefresh">立即重连</button>
     </div>
     <div v-if="state.dirty.connection" class="n-dirty-hint">连接输入项已修改，点击“应用连接设置”后保存并重连</div>
@@ -1283,7 +1304,7 @@ function formatDimensionBucket(item: {
       <div class="n-help-content full-width">
         <ol class="n-help-list">
           <li>先看概览页状态。如果显示“待连接”或“需要处理”，优先进入“连接设置”。</li>
-          <li>在连接设置里填写 <b>Web Map WS URL</b>、房间号和默认查看维度，保存后会自动重连。</li>
+          <li>在连接设置里填写 <b>服务器 URL</b>（wss:// 或 https:// 前缀，前缀决定连接方式）、房间号和默认查看维度，保存后会自动重连。</li>
           <li>需要给玩家分类或贴标签时，统一进入“标记”页处理，不在概览页重复操作。</li>
           <li>需要调整地图展示效果时，进入“显示”页统一修改尺寸、颜色和特殊显示。</li>
           <li>想快速看地图目标时，直接打开“地图玩家列表”，列表里点击玩家即可聚焦地图。</li>

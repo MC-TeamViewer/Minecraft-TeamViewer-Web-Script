@@ -14,7 +14,8 @@ import {
 } from '../core/relationProfile';
 
 export function isLocalWebSocketHost(hostname: unknown) {
-  const host = String(hostname || '').trim().toLowerCase();
+  // URL.hostname 对 IPv6 字面量返回带方括号的 '[::1]'
+  const host = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
   return host === 'localhost' || host === '127.0.0.1' || host === '::1';
 }
 
@@ -97,17 +98,6 @@ function sanitizeServerProfiles(rawProfiles: unknown): ServerProfile[] {
     if (profiles.length >= SERVER_PROFILE_LIMIT) break;
   }
   return profiles;
-}
-
-export function normalizeWebTransportUrl(rawUrl: unknown) {
-  const text = String(rawUrl || '').trim();
-  try {
-    const parsed = new URL(text);
-    if (parsed.protocol !== 'https:' || !parsed.pathname) return '';
-    return parsed.toString();
-  } catch (_) {
-    return '';
-  }
 }
 
 export function normalizeRoomCode(rawRoomCode: unknown) {
