@@ -496,6 +496,26 @@ export function shouldResyncForScopeMissingBaseline(
   return false;
 }
 
+/** 地图玩家列表搜索框的最小匹配视图:只关心玩家名和城镇两个字段。 */
+export type MapPlayerSearchItem = {
+  playerName: string;
+  town: string;
+};
+
+/**
+ * 地图玩家列表过滤:关键词去首尾空白后为空返回全量副本;非空时对玩家名/城镇
+ * 做大小写不敏感的子串匹配,任一字段命中即保留。城镇展示值保留方括号格式
+ * (如 `[城镇A]`),因此输入城镇名本身即可命中。
+ */
+export function filterMapPlayerList<T extends MapPlayerSearchItem>(items: readonly T[], query: unknown): T[] {
+  const keyword = String(query ?? '').trim().toLowerCase();
+  if (!keyword) return [...items];
+  return items.filter((item) => (
+    item.playerName.toLowerCase().includes(keyword)
+    || item.town.toLowerCase().includes(keyword)
+  ));
+}
+
 /**
  * 过滤出基线中已存在的 id 的 upsert,供不可靠 datagram 位置批使用:
  * 新玩家的全字段 roster upsert 必须先经可靠流到达,datagram 里的未知 id

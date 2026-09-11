@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { stringifyDebugJson } from '../../utils/debugJson';
+import { filterMapPlayerList } from '../../utils/overlayUtils';
 
 type PlayerOption = {
   playerId: string;
@@ -294,6 +295,9 @@ const quickLabels = ['侦查', '重点观察', '突击组', '运输', '危险'];
 
 const hasPlayers = computed(() => props.state.players.length > 0);
 const hasMapPlayers = computed(() => props.state.mapPlayers.length > 0);
+const playerListSearch = ref('');
+const filteredMapPlayers = computed(() => filterMapPlayerList(props.state.mapPlayers, playerListSearch.value));
+const hasFilteredMapPlayers = computed(() => filteredMapPlayers.value.length > 0);
 const configMenuVisible = ref(false);
 const relationPasteInput = ref<HTMLTextAreaElement | null>(null);
 
@@ -415,6 +419,7 @@ function togglePlayerList() {
 }
 
 function closePlayerList() {
+  playerListSearch.value = '';
   props.actions.onTogglePlayerList(false);
 }
 
@@ -621,6 +626,12 @@ function formatDimensionBucket(item: {
     <div v-if="state.playerListVisible" class="n-player-list-popup" id="nodemc-overlay-player-list-popup">
       <div class="n-player-list-header">
         <div class="n-player-list-title">地图玩家列表</div>
+        <input
+          v-model="playerListSearch"
+          type="text"
+          class="n-player-list-search"
+          placeholder="搜索玩家/城镇"
+        >
         <button id="nodemc-overlay-close-player-list" type="button" class="n-player-list-close" @click="closePlayerList">关闭</button>
       </div>
       <div class="n-player-list-table-wrap">
@@ -636,7 +647,7 @@ function formatDimensionBucket(item: {
           </thead>
           <tbody>
             <tr
-              v-for="item in state.mapPlayers"
+              v-for="item in filteredMapPlayers"
               :key="item.playerId"
               class="n-player-list-row"
               @click="focusMapPlayer(item.playerId)"
@@ -657,6 +668,9 @@ function formatDimensionBucket(item: {
             </tr>
             <tr v-if="!hasMapPlayers">
               <td colspan="5" class="n-player-list-empty">当前地图暂无可显示玩家</td>
+            </tr>
+            <tr v-else-if="!hasFilteredMapPlayers">
+              <td colspan="5" class="n-player-list-empty">没有匹配的玩家</td>
             </tr>
           </tbody>
         </table>

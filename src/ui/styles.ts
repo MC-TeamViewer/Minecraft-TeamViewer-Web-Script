@@ -602,6 +602,14 @@ export const UI_STYLE_TEXT = `
   #nodemc-overlay-panel .n-player-list-title {
     font-weight: 700;
     color: #1e3a8a;
+    flex-shrink: 0;
+  }
+  #nodemc-overlay-panel .n-player-list-search {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    max-width: 220px;
+    padding: 4px 8px;
   }
   #nodemc-overlay-panel .n-player-list-close {
     border: 1px solid rgba(59, 130, 246, 0.46);

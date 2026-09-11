@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from '../constants';
 import {
+  filterMapPlayerList,
   normalizeServerUrl,
   sanitizeConfig,
   transportKindFromUrl,
@@ -75,6 +76,35 @@ describe('transportKindFromUrl', () => {
     expect(transportKindFromUrl('http://example.test/web-map/wt')).toBe(null);
     expect(transportKindFromUrl('')).toBe(null);
     expect(transportKindFromUrl('garbage')).toBe(null);
+  });
+});
+
+describe('filterMapPlayerList', () => {
+  const items = [
+    { playerName: 'Alice', town: '[归灵庭]' },
+    { playerName: 'bob', town: '-' },
+    { playerName: 'Carol', town: '[NorthTown]' },
+  ];
+
+  it('returns the full list for blank queries', () => {
+    expect(filterMapPlayerList(items, '')).toHaveLength(3);
+    expect(filterMapPlayerList(items, '   ')).toHaveLength(3);
+    expect(filterMapPlayerList(items, null)).toHaveLength(3);
+  });
+
+  it('matches player names case-insensitively', () => {
+    expect(filterMapPlayerList(items, 'ali').map((item) => item.playerName)).toEqual(['Alice']);
+    expect(filterMapPlayerList(items, 'BOB').map((item) => item.playerName)).toEqual(['bob']);
+  });
+
+  it('matches town substrings including bracketed names', () => {
+    expect(filterMapPlayerList(items, '归灵').map((item) => item.playerName)).toEqual(['Alice']);
+    expect(filterMapPlayerList(items, '[north').map((item) => item.playerName)).toEqual(['Carol']);
+  });
+
+  it('keeps rows matching either field and drops rows matching neither', () => {
+    expect(filterMapPlayerList(items, '-').map((item) => item.playerName)).toEqual(['bob']);
+    expect(filterMapPlayerList(items, 'zzz')).toEqual([]);
   });
 });
 
