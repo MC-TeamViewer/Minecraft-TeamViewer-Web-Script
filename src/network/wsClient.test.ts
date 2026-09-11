@@ -67,7 +67,7 @@ function emptyDigest() {
 function createClient(mode: 'full' | 'on_demand', changes: SnapshotChangeSet[] = []) {
   const client = createWebMapWsClient({
     getConfig: () => ({
-      ADMIN_WS_URL: 'ws://example.test/web-map/ws',
+      SERVER_URL: 'ws://example.test/web-map/ws',
       ROOM_CODE: 'room',
       RECONNECT_INTERVAL_MS: 60_000,
       TAB_HISTORY_SYNC_MODE: mode,
@@ -99,6 +99,7 @@ async function handshake(socket: FakeWebSocket, maxLookupSelectors = 128) {
 afterEach(() => {
   vi.unstubAllGlobals();
   FakeWebSocket.instances.length = 0;
+  FakeWebTransport.instances.length = 0;
 });
 
 describe('Tab history update storm control', () => {
@@ -210,5 +211,67 @@ describe('Reconnect race against stale transport events', () => {
     await handshake(replacement);
     replacement.onclose?.({ code: 1006, reason: '', wasClean: false });
     expect(client.isWsOpen()).toBe(false);
+  });
+});
+
+class FakeWebTransport {
+  static instances: FakeWebTransport[] = [];
+  ready = Promise.resolve();
+  closed = new Promise<never>(() => {});
+  incomingUnidirectionalStreams = {
+    getReader: () => ({ read: () => new Promise<never>(() => {}) }),
+  };
+
+  constructor(public url: string, public options: { protocols: string[] }) {
+    FakeWebTransport.instances.push(this);
+  }
+
+  async createBidirectionalStream() {
+    return {
+      readable: { getReader: () => ({ read: () => new Promise<never>(() => {}) }) },
+      writable: { getWriter: () => ({ write: async () => {}, closed: Promise.resolve() }) },
+    };
+  }
+
+  close() {}
+}
+
+describe('Transport is chosen by the server URL prefix', () => {
+  it('dials WebTransport when the server URL starts with https', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.stubGlobal('WebTransport', FakeWebTransport);
+    vi.stubGlobal('window', { WebTransport: FakeWebTransport });
+    const client = createWebMapWsClient({
+      getConfig: () => ({
+        SERVER_URL: 'https://example.test/web-map/wt',
+        ROOM_CODE: 'room',
+        RECONNECT_INTERVAL_MS: 60_000,
+        TAB_HISTORY_SYNC_MODE: 'full',
+      }),
+      onSnapshotChanged: () => {},
+      onAckMessage: () => {},
+      onWsStatusChanged: () => {},
+    });
+    client.connect();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(FakeWebTransport.instances).toHaveLength(1);
+    // 快照首选项拼进 query(wasm 未就绪 → zstd),不建任何 WebSocket
+    expect(FakeWebTransport.instances[0].url).toBe('https://example.test/web-map/wt?suite=zstd');
+    expect(FakeWebTransport.instances[0].options.protocols).toEqual(['teamviewrelay.zstd.v1', 'teamviewrelay.plain.v1']);
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(client.isWsOpen()).toBe(true);
+  });
+
+  it('stays on WebSocket when the server URL starts with ws', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.stubGlobal('WebTransport', FakeWebTransport);
+    vi.stubGlobal('window', { WebTransport: FakeWebTransport });
+    const { socket } = createClient('full');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(FakeWebTransport.instances).toHaveLength(0);
+    expect(socket.url).toBe('ws://example.test/web-map/ws');
   });
 });

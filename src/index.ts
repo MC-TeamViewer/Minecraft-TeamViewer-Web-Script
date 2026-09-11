@@ -3,6 +3,9 @@ import {
   DEFAULT_CONFIG,
   STORAGE_KEY,
   ADMIN_NETWORK_PROTOCOL_VERSION,
+  SERVER_PROFILE_LIMIT,
+  createServerProfileId,
+  type ServerProfile,
 } from './constants';
 import {
   buildExportFileName,
@@ -16,8 +19,8 @@ import {
   normalizeColor,
   normalizeDimension,
   normalizeRoomCode,
+  normalizeServerUrl,
   normalizeTeam,
-  normalizeWsUrl,
   readNumber,
   sanitizeConfig,
   getPlayerDataNode,
@@ -1536,6 +1539,95 @@ import { createSettingsUi } from './ui/settingsUi';
     }
   }
 
+  function syncSettingsFormFromConfig() {
+    settingsUi.fillFormFromConfig(CONFIG, (team) => getConfiguredTeamColor(team, CONFIG));
+  }
+
+  function connectionValuesOf(url: string, roomCode: string, reconnectMs: number, dimension: string) {
+    return `${url}|${roomCode}|${reconnectMs}|${dimension}`;
+  }
+
+  // 切配置即切服务器:写入四项工作字段 → 存储 → 表单刷新 → 重连
+  function applyServerProfile(profileId: string) {
+    const profiles = Array.isArray(CONFIG.SERVER_PROFILES) ? CONFIG.SERVER_PROFILES : [];
+    const profile = profiles.find((item: ServerProfile) => item.id === profileId);
+    if (!profile) return;
+    CONFIG.ACTIVE_SERVER_PROFILE_ID = profile.id;
+    CONFIG.SERVER_URL = profile.url;
+    CONFIG.ROOM_CODE = normalizeRoomCode(profile.roomCode);
+    const reconnectMs = Number(profile.reconnectIntervalMs);
+    CONFIG.RECONNECT_INTERVAL_MS = Number.isFinite(reconnectMs)
+      ? Math.max(200, Math.min(60000, Math.round(reconnectMs)))
+      : DEFAULT_CONFIG.RECONNECT_INTERVAL_MS;
+    CONFIG.TARGET_DIMENSION = normalizeDimension(profile.targetDimension) || DEFAULT_CONFIG.TARGET_DIMENSION;
+    saveConfigToStorage();
+    syncSettingsFormFromConfig();
+    lastErrorText = null;
+    wsClient?.reconnect();
+    updateUiStatus();
+  }
+
+  function saveServerProfileAsNew() {
+    const candidate = sanitizeConfig(settingsUi.readFormCandidate(CONFIG));
+    const profiles = Array.isArray(CONFIG.SERVER_PROFILES) ? CONFIG.SERVER_PROFILES : [];
+    if (profiles.length >= SERVER_PROFILE_LIMIT) {
+      lastErrorText = `连接配置数量已达上限（${SERVER_PROFILE_LIMIT}），请先删除不再使用的配置`;
+      updateUiStatus();
+      return;
+    }
+    let host = '';
+    try { host = new URL(candidate.SERVER_URL).host; } catch (_) { /* 名称建议仅尽力而为 */ }
+    const suggestedName = candidate.ROOM_CODE && candidate.ROOM_CODE !== 'default' ? candidate.ROOM_CODE : host;
+    const rawName = window.prompt('保存连接配置，请输入名称：', suggestedName || '');
+    if (rawName === null) return;
+    const name = String(rawName).trim().slice(0, 32);
+    if (!name) {
+      lastErrorText = '配置名称不能为空';
+      updateUiStatus();
+      return;
+    }
+
+    const previous = connectionValuesOf(CONFIG.SERVER_URL, CONFIG.ROOM_CODE, CONFIG.RECONNECT_INTERVAL_MS, CONFIG.TARGET_DIMENSION);
+    const profile: ServerProfile = {
+      id: createServerProfileId(),
+      name,
+      url: candidate.SERVER_URL,
+      roomCode: candidate.ROOM_CODE,
+      reconnectIntervalMs: candidate.RECONNECT_INTERVAL_MS,
+      targetDimension: candidate.TARGET_DIMENSION,
+    };
+    CONFIG.SERVER_PROFILES = [...profiles, profile];
+    CONFIG.ACTIVE_SERVER_PROFILE_ID = profile.id;
+    CONFIG.SERVER_URL = profile.url;
+    CONFIG.ROOM_CODE = profile.roomCode;
+    CONFIG.RECONNECT_INTERVAL_MS = profile.reconnectIntervalMs;
+    CONFIG.TARGET_DIMENSION = profile.targetDimension;
+    saveConfigToStorage();
+    syncSettingsFormFromConfig();
+    lastErrorText = null;
+    // 表单值与当前连接一致时不折腾会话
+    if (connectionValuesOf(CONFIG.SERVER_URL, CONFIG.ROOM_CODE, CONFIG.RECONNECT_INTERVAL_MS, CONFIG.TARGET_DIMENSION) !== previous) {
+      wsClient?.reconnect();
+    }
+    settingsUi.updateStatus(`状态: 已保存连接配置「${name}」`);
+    updateUiStatus();
+  }
+
+  function deleteServerProfile(profileId: string) {
+    const profiles = Array.isArray(CONFIG.SERVER_PROFILES) ? CONFIG.SERVER_PROFILES : [];
+    const profile = profiles.find((item: ServerProfile) => item.id === profileId);
+    if (!profile) return;
+    if (!window.confirm(`删除连接配置「${profile.name}」？`)) return;
+    CONFIG.SERVER_PROFILES = profiles.filter((item: ServerProfile) => item.id !== profileId);
+    if (CONFIG.ACTIVE_SERVER_PROFILE_ID === profileId) {
+      CONFIG.ACTIVE_SERVER_PROFILE_ID = '';
+    }
+    saveConfigToStorage();
+    syncSettingsFormFromConfig();
+    lastErrorText = null;
+    updateUiStatus();
+  }
+
   const settingsUi = createSettingsUi({
     page: PAGE,
     uiStyleText: UI_STYLE_TEXT,
@@ -1617,6 +1709,15 @@ import { createSettingsUi } from './ui/settingsUi';
       });
       lastErrorText = null;
       updateUiStatus();
+    },
+    onSelectServerProfile: (profileId) => {
+      applyServerProfile(profileId);
+    },
+    onSaveServerProfileAsNew: () => {
+      saveServerProfileAsNew();
+    },
+    onDeleteServerProfile: (profileId) => {
+      deleteServerProfile(profileId);
     },
     onDebugRequestResync: () => {
       requestDebugResync();
@@ -1950,7 +2051,7 @@ import { createSettingsUi } from './ui/settingsUi';
 
       if (CONFIG.DEBUG) {
         console.log('[TeamViewRelay Overlay] deferred boot', {
-          wsUrl: CONFIG.ADMIN_WS_URL,
+          serverUrl: CONFIG.SERVER_URL,
           reconnectMs: CONFIG.RECONNECT_INTERVAL_MS,
           readyState: document.readyState,
         });
@@ -1963,7 +2064,7 @@ import { createSettingsUi } from './ui/settingsUi';
   function boot() {
     installDebugConsoleApi();
     loadConfigFromStorage();
-    CONFIG.ADMIN_WS_URL = normalizeWsUrl(CONFIG.ADMIN_WS_URL);
+    CONFIG.SERVER_URL = normalizeServerUrl(CONFIG.SERVER_URL) || DEFAULT_CONFIG.SERVER_URL;
     CONFIG.ROOM_CODE = normalizeRoomCode(CONFIG.ROOM_CODE);
 
     // 预热 wasm zstd(CDN 懒加载,不阻塞建连):就绪后新建的连接才会在

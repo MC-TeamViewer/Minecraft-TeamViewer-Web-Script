@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { sanitizeConfig } from './overlayUtils';
+import { DEFAULT_CONFIG } from '../constants';
+import {
+  normalizeServerUrl,
+  sanitizeConfig,
+  transportKindFromUrl,
+} from './overlayUtils';
 
 describe('player display setting migration', () => {
   it('migrates legacy shared player display settings to online and offline settings', () => {
@@ -33,5 +38,133 @@ describe('player display setting migration', () => {
     expect(config.SHOW_ONLINE_PLAYER_TEXT).toBe(false);
     expect(config.SHOW_OFFLINE_PLAYER_TEXT).toBe(true);
     expect(config.SHOW_OFFLINE_PLAYER_TOOLTIP).toBe(true);
+  });
+});
+
+describe('normalizeServerUrl', () => {
+  it('keeps ws/wss and upgrades remote ws to wss', () => {
+    expect(normalizeServerUrl('ws://127.0.0.1:8765/web-map/ws')).toBe('ws://127.0.0.1:8765/web-map/ws');
+    expect(normalizeServerUrl('ws://example.test/web-map/ws')).toBe('wss://example.test/web-map/ws');
+    expect(normalizeServerUrl('wss://example.test:8443/web-map/ws')).toBe('wss://example.test:8443/web-map/ws');
+  });
+
+  it('upgrades http to https for WebTransport and keeps https', () => {
+    expect(normalizeServerUrl('http://example.test:8766/web-map/wt')).toBe('https://example.test:8766/web-map/wt');
+    expect(normalizeServerUrl('https://example.test:8766/web-map/wt')).toBe('https://example.test:8766/web-map/wt');
+  });
+
+  it('treats bare hosts as https and appends default paths per scheme', () => {
+    expect(normalizeServerUrl('team-view-relay.example.test')).toBe('https://team-view-relay.example.test/web-map/wt');
+    expect(normalizeServerUrl('example.test:8765')).toBe('https://example.test:8765/web-map/wt');
+    expect(normalizeServerUrl('ws://127.0.0.1:8765')).toBe('ws://127.0.0.1:8765/web-map/ws');
+  });
+
+  it('returns empty for blank or unsupported input', () => {
+    expect(normalizeServerUrl('')).toBe('');
+    expect(normalizeServerUrl('   ')).toBe('');
+    expect(normalizeServerUrl('ftp://example.test/x')).toBe('');
+    expect(normalizeServerUrl('not a url :://')).toBe('');
+  });
+});
+
+describe('transportKindFromUrl', () => {
+  it('maps the final scheme to the transport kind', () => {
+    expect(transportKindFromUrl('ws://127.0.0.1:8765/web-map/ws')).toBe('websocket');
+    expect(transportKindFromUrl('wss://example.test/web-map/ws')).toBe('websocket');
+    expect(transportKindFromUrl('https://example.test/web-map/wt?suite=zstd-dict')).toBe('webtransport');
+    expect(transportKindFromUrl('http://example.test/web-map/wt')).toBe(null);
+    expect(transportKindFromUrl('')).toBe(null);
+    expect(transportKindFromUrl('garbage')).toBe(null);
+  });
+});
+
+describe('sanitizeConfig server URL migration', () => {
+  it('migrates the legacy webtransport selection to SERVER_URL', () => {
+    const next = sanitizeConfig({
+      ADMIN_WS_URL: 'ws://legacy.test/web-map/ws',
+      WEB_MAP_TRANSPORT: 'webtransport',
+      WEB_TRANSPORT_URL: 'https://legacy.test:8766/web-map/wt',
+      ROOM_CODE: 'room-1',
+    });
+    expect(next.SERVER_URL).toBe('https://legacy.test:8766/web-map/wt');
+    expect(next).not.toHaveProperty('ADMIN_WS_URL');
+    expect(next).not.toHaveProperty('WEB_MAP_TRANSPORT');
+    expect(next).not.toHaveProperty('WEB_TRANSPORT_URL');
+    expect(next.ROOM_CODE).toBe('room-1');
+  });
+
+  it('migrates the legacy websocket selection', () => {
+    const next = sanitizeConfig({
+      ADMIN_WS_URL: 'wss://legacy.test/web-map/ws',
+      WEB_MAP_TRANSPORT: 'websocket',
+      WEB_TRANSPORT_URL: 'https://legacy.test:8766/web-map/wt',
+    });
+    expect(next.SERVER_URL).toBe('wss://legacy.test/web-map/ws');
+  });
+
+  it('falls back to the ws URL when the legacy WT URL is missing', () => {
+    const next = sanitizeConfig({
+      ADMIN_WS_URL: 'ws://127.0.0.1:8765/web-map/ws',
+      WEB_MAP_TRANSPORT: 'webtransport',
+    });
+    expect(next.SERVER_URL).toBe('ws://127.0.0.1:8765/web-map/ws');
+  });
+
+  it('keeps SERVER_URL when present and ignores legacy keys', () => {
+    const next = sanitizeConfig({
+      SERVER_URL: 'https://new.test/web-map/wt',
+      ADMIN_WS_URL: 'wss://legacy.test/web-map/ws',
+      WEB_MAP_TRANSPORT: 'websocket',
+    });
+    expect(next.SERVER_URL).toBe('https://new.test/web-map/wt');
+  });
+
+  it('falls back to the default when the candidate URL is unusable', () => {
+    const next = sanitizeConfig({ SERVER_URL: 'ftp://nope' });
+    expect(next.SERVER_URL).toBe(DEFAULT_CONFIG.SERVER_URL);
+  });
+});
+
+describe('sanitizeConfig server profiles', () => {
+  it('sanitizes profiles, synthesizes missing ids and drops invalid entries', () => {
+    const next = sanitizeConfig({
+      SERVER_PROFILES: [
+        {
+          id: 'p1',
+          name: '主服',
+          url: 'team-view-relay.example.test',
+          roomCode: 'room-1',
+          reconnectIntervalMs: 999,
+          targetDimension: 'minecraft:overworld',
+        },
+        { id: '', name: '自动 id', url: 'wss://auto.test/web-map/ws' },
+        { name: '没有 URL' },
+        { id: 'p2', name: '   ', url: 'wss://x.test/web-map/ws' },
+        'garbage',
+      ],
+      ACTIVE_SERVER_PROFILE_ID: 'p1',
+    });
+    expect(next.SERVER_PROFILES).toHaveLength(2);
+    expect(next.SERVER_PROFILES[0]).toMatchObject({
+      id: 'p1',
+      name: '主服',
+      url: 'https://team-view-relay.example.test/web-map/wt',
+      roomCode: 'room-1',
+      reconnectIntervalMs: 999,
+      targetDimension: 'minecraft:overworld',
+    });
+    expect(next.SERVER_PROFILES[1].id).toBeTruthy();
+    expect(next.SERVER_PROFILES[1].url).toBe('wss://auto.test/web-map/ws');
+    expect(next.SERVER_PROFILES[1].reconnectIntervalMs).toBe(DEFAULT_CONFIG.RECONNECT_INTERVAL_MS);
+    expect(next.SERVER_PROFILES[1].targetDimension).toBe(DEFAULT_CONFIG.TARGET_DIMENSION);
+    expect(next.ACTIVE_SERVER_PROFILE_ID).toBe('p1');
+  });
+
+  it('clears the active id when it points nowhere', () => {
+    const next = sanitizeConfig({
+      SERVER_PROFILES: [{ id: 'p1', name: '主服', url: 'wss://a.test/web-map/ws' }],
+      ACTIVE_SERVER_PROFILE_ID: 'missing',
+    });
+    expect(next.ACTIVE_SERVER_PROFILE_ID).toBe('');
   });
 });

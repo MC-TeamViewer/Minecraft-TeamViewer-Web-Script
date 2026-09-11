@@ -77,8 +77,17 @@ type OverlayUiState = {
       collectedAtUtcMs: number;
     };
   };
+  profiles: Array<{
+    id: string;
+    name: string;
+    url: string;
+    roomCode: string;
+    reconnectIntervalMs: number;
+    targetDimension: string;
+  }>;
+  activeProfileId: string;
   form: {
-    ADMIN_WS_URL: string;
+    SERVER_URL: string;
     ROOM_CODE: string;
     RECONNECT_INTERVAL_MS: string;
     TARGET_DIMENSION: string;
@@ -260,6 +269,9 @@ type OverlayUiActions = {
   onTogglePlayerList: (visible: boolean) => void;
   onFocusMapPlayer: (playerId: string) => void;
   onOverviewDimensionChanged: (dimension: string) => void;
+  onSelectServerProfile: (profileId: string) => void;
+  onSaveServerProfileAsNew: () => void;
+  onDeleteServerProfile: (profileId: string) => void;
   onDebugRequestResync: () => void;
   onDebugCopySnapshot: () => void;
   onDebugCopyLastMessage: () => void;
@@ -364,6 +376,33 @@ function saveMainText() {
 function saveConnectionSettings() {
   props.actions.onSaveAdvanced();
   props.state.dirty.connection = false;
+}
+
+// 传输方式只由 URL 前缀决定,这里仅做展示
+const connectionTransportLabel = computed(() => {
+  try {
+    const protocol = new URL(String(props.state.form.SERVER_URL || '').trim()).protocol.toLowerCase();
+    if (protocol === 'ws:' || protocol === 'wss:') return 'WebSocket';
+    if (protocol === 'https:') return 'WebTransport';
+  } catch (_) { /* 输入未成形时不显示 */ }
+  return '';
+});
+
+function onProfileSelected(event: Event) {
+  const target = event.target as HTMLSelectElement;
+  const profileId = String(target.value || '');
+  target.value = props.state.activeProfileId;
+  if (!profileId) return;
+  props.actions.onSelectServerProfile(profileId);
+}
+
+function saveProfileAsNew() {
+  props.actions.onSaveServerProfileAsNew();
+}
+
+function deleteActiveProfile() {
+  if (!props.state.activeProfileId) return;
+  props.actions.onDeleteServerProfile(props.state.activeProfileId);
 }
 
 function saveDisplayInputs() {
@@ -903,19 +942,20 @@ function formatDimensionBucket(item: {
     </div>
     <div class="n-card">
       <div class="n-row full-width">
-        <label>Web Map WS URL</label>
-        <input v-model="state.form.ADMIN_WS_URL" @input="markConnectionDirty" id="nodemc-overlay-url" type="text" />
-      </div>
-      <div class="n-row">
-        <label>传输协议</label>
-        <select v-model="state.form.WEB_MAP_TRANSPORT" @change="markConnectionDirty" id="nodemc-overlay-transport">
-          <option value="websocket">WebSocket</option>
-          <option value="webtransport">WebTransport</option>
+        <label>连接配置</label>
+        <select :value="state.activeProfileId" @change="onProfileSelected" id="nodemc-overlay-profile">
+          <option value="">— 选择配置 —</option>
+          <option v-for="profile in state.profiles" :key="profile.id" :value="profile.id">{{ profile.name }}</option>
         </select>
+        <div class="n-btns" style="margin-top: 4px;">
+          <button id="nodemc-overlay-profile-save-new" type="button" class="n-btn-ghost" @click="saveProfileAsNew">存为新配置</button>
+          <button id="nodemc-overlay-profile-delete" type="button" class="n-btn-danger" :disabled="!state.activeProfileId" @click="deleteActiveProfile">删除当前配置</button>
+        </div>
       </div>
       <div class="n-row full-width">
-        <label>WebTransport URL</label>
-        <input v-model="state.form.WEB_TRANSPORT_URL" @input="markConnectionDirty" id="nodemc-overlay-wt-url" type="text" placeholder="https://example.com:8766/web-map/wt" />
+        <label>服务器 URL</label>
+        <input v-model="state.form.SERVER_URL" @input="markConnectionDirty" id="nodemc-overlay-server-url" type="text" placeholder="wss://host/web-map/ws 或 https://host:8766/web-map/wt" />
+        <div v-if="connectionTransportLabel" class="n-section-copy" style="margin: 0;">连接方式：{{ connectionTransportLabel }}（由 URL 前缀决定）</div>
       </div>
       <div class="n-row">
         <label>房间号 Room Code</label>

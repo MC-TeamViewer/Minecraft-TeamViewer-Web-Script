@@ -2801,7 +2801,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
       lastSeenPlayersOnMap: lastSeenMarkersById.size,
       waypointsOnMap: waypointsById.size,
       battleChunksOnMap: battleChunkLayersById.size,
-      source: CONFIG.ADMIN_WS_URL,
+      source: CONFIG.SERVER_URL,
       dimension: CONFIG.TARGET_DIMENSION,
       wsConnected: deps.getWsConnected(),
       localPlayerMarks: deps.getLocalPlayerMarks(),

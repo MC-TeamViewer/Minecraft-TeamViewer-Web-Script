@@ -1,5 +1,6 @@
 import { App, createApp, reactive } from 'vue';
 import OverlaySettingsPanel from './components/OverlaySettingsPanel.vue';
+import type { ServerProfile } from '../constants';
 
 type UiPage = 'main' | 'advanced' | 'display' | 'mark' | 'connection' | 'help';
 
@@ -46,6 +47,9 @@ type SettingsUiDeps = {
   onTogglePlayerList: (visible: boolean) => void;
   onFocusMapPlayer: (playerId: string) => void;
   onOverviewDimensionChanged: (dimension: string) => void;
+  onSelectServerProfile: (profileId: string) => void;
+  onSaveServerProfileAsNew: () => void;
+  onDeleteServerProfile: (profileId: string) => void;
   onDebugRequestResync: () => void;
   onDebugCopySnapshot: () => void;
   onDebugCopyLastMessage: () => void;
@@ -249,9 +253,7 @@ type OverviewState = {
 };
 
 type OverlayFormState = {
-  ADMIN_WS_URL: string;
-  WEB_MAP_TRANSPORT: string;
-  WEB_TRANSPORT_URL: string;
+  SERVER_URL: string;
   ROOM_CODE: string;
   RECONNECT_INTERVAL_MS: string;
   TARGET_DIMENSION: string;
@@ -305,9 +307,7 @@ type OverlayFormState = {
 
 function createDefaultFormState(): OverlayFormState {
   return {
-    ADMIN_WS_URL: '',
-    WEB_MAP_TRANSPORT: 'websocket',
-    WEB_TRANSPORT_URL: '',
+    SERVER_URL: '',
     ROOM_CODE: '',
     RECONNECT_INTERVAL_MS: '1000',
     TARGET_DIMENSION: 'minecraft:overworld',
@@ -433,6 +433,8 @@ export function createSettingsUi(deps: SettingsUiDeps) {
       },
     },
     form: createDefaultFormState(),
+    profiles: [] as ServerProfile[],
+    activeProfileId: '',
     debug: createDefaultDebugState(),
   });
 
@@ -582,6 +584,9 @@ export function createSettingsUi(deps: SettingsUiDeps) {
         onTogglePlayerList: deps.onTogglePlayerList,
         onFocusMapPlayer: deps.onFocusMapPlayer,
         onOverviewDimensionChanged: deps.onOverviewDimensionChanged,
+        onSelectServerProfile: deps.onSelectServerProfile,
+        onSaveServerProfileAsNew: deps.onSaveServerProfileAsNew,
+        onDeleteServerProfile: deps.onDeleteServerProfile,
         onDebugRequestResync: deps.onDebugRequestResync,
         onDebugCopySnapshot: deps.onDebugCopySnapshot,
         onDebugCopyLastMessage: deps.onDebugCopyLastMessage,
@@ -886,12 +891,12 @@ export function createSettingsUi(deps: SettingsUiDeps) {
   }
 
   function fillFormFromConfig(config: Record<string, any>, getConfiguredTeamColor: (team: string) => string) {
-    state.form.ADMIN_WS_URL = String(config.ADMIN_WS_URL ?? '');
-    state.form.WEB_MAP_TRANSPORT = String(config.WEB_MAP_TRANSPORT ?? 'websocket');
-    state.form.WEB_TRANSPORT_URL = String(config.WEB_TRANSPORT_URL ?? '');
+    state.form.SERVER_URL = String(config.SERVER_URL ?? '');
     state.form.ROOM_CODE = String(config.ROOM_CODE ?? '');
     state.form.RECONNECT_INTERVAL_MS = String(config.RECONNECT_INTERVAL_MS ?? '1000');
     state.form.TARGET_DIMENSION = String(config.TARGET_DIMENSION ?? 'minecraft:overworld');
+    state.profiles = Array.isArray(config.SERVER_PROFILES) ? config.SERVER_PROFILES.slice() : [];
+    state.activeProfileId = String(config.ACTIVE_SERVER_PROFILE_ID ?? '');
     state.overview.roomCode = state.form.ROOM_CODE || 'default';
     state.overview.targetDimension = state.form.TARGET_DIMENSION || 'minecraft:overworld';
     state.form.SHOW_CAPTURE_INFO = Boolean(config.SHOW_CAPTURE_INFO);
@@ -950,9 +955,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
   function readFormCandidate(config: Record<string, any>) {
     return {
       ...config,
-      ADMIN_WS_URL: state.form.ADMIN_WS_URL || config.ADMIN_WS_URL,
-      WEB_MAP_TRANSPORT: state.form.WEB_MAP_TRANSPORT || config.WEB_MAP_TRANSPORT,
-      WEB_TRANSPORT_URL: state.form.WEB_TRANSPORT_URL || config.WEB_TRANSPORT_URL,
+      SERVER_URL: state.form.SERVER_URL || config.SERVER_URL,
       ROOM_CODE: state.form.ROOM_CODE || config.ROOM_CODE,
       RECONNECT_INTERVAL_MS: state.form.RECONNECT_INTERVAL_MS || config.RECONNECT_INTERVAL_MS,
       TARGET_DIMENSION: state.form.TARGET_DIMENSION || config.TARGET_DIMENSION,

@@ -2,8 +2,11 @@ import {
   DEFAULT_CONFIG,
   MC_COLOR_CODE_MAP,
   MC_NAMED_COLOR_MAP,
+  SERVER_PROFILE_LIMIT,
   TEAM_CONFIG_COLOR_FIELD,
   TEAM_DEFAULT_COLORS,
+  createServerProfileId,
+  type ServerProfile,
 } from '../constants';
 import {
   sanitizeLocalPlayerMarks,
@@ -15,34 +18,85 @@ export function isLocalWebSocketHost(hostname: unknown) {
   return host === 'localhost' || host === '127.0.0.1' || host === '::1';
 }
 
-export function normalizeWsUrl(rawUrl: unknown) {
-  const text = String(rawUrl || '').trim();
-  if (!text) return DEFAULT_CONFIG.ADMIN_WS_URL;
-
-  let next = text;
-  if (next.endsWith('/snapshot')) next = next.slice(0, -('/snapshot'.length)) + '/web-map/ws';
+/**
+ * 把服务器地址规范化为可直连的 URL,传输方式由前缀唯一决定:
+ * ws/wss → WebSocket,https → WebTransport(http 升 https,WebTransport 仅
+ * https 可用;ws 按 host 是否 localhost 决定是否强制加密)。裸 host 无
+ * scheme 时默认按 https/WebTransport 处理。路径为空按 scheme 补默认路径。
+ * 空串/解析失败/未知 scheme 返回 '',由调用方决定回落值。
+ */
+export function normalizeServerUrl(rawUrl: unknown) {
+  let text = String(rawUrl ?? '').trim();
+  if (!text) return '';
+  if (!text.includes('://')) text = `https://${text}`;
 
   try {
-    const parsed = new URL(next);
+    const parsed = new URL(text);
     const protocol = String(parsed.protocol || '').toLowerCase();
-    const isLocalHost = isLocalWebSocketHost(parsed.hostname);
 
     if (protocol === 'http:') {
-      parsed.protocol = isLocalHost ? 'ws:' : 'wss:';
-    } else if (protocol === 'https:') {
-      parsed.protocol = 'wss:';
+      parsed.protocol = 'https:';
     } else if (protocol === 'ws:') {
-      parsed.protocol = isLocalHost ? 'ws:' : 'wss:';
-    } else if (protocol === 'wss:') {
-      parsed.protocol = 'wss:';
-    } else {
-      return DEFAULT_CONFIG.ADMIN_WS_URL;
+      parsed.protocol = isLocalWebSocketHost(parsed.hostname) ? 'ws:' : 'wss:';
+    } else if (protocol !== 'https:' && protocol !== 'wss:') {
+      return '';
     }
 
+    if (!parsed.pathname || parsed.pathname === '/') {
+      parsed.pathname = parsed.protocol === 'https:' ? '/web-map/wt' : '/web-map/ws';
+    }
     return parsed.toString();
   } catch (_) {
-    return DEFAULT_CONFIG.ADMIN_WS_URL;
+    return '';
   }
+}
+
+/** 传输方式只看 URL 终态 scheme:ws/wss → websocket,https → webtransport,其余(含空串)→ null。 */
+export function transportKindFromUrl(rawUrl: unknown): 'websocket' | 'webtransport' | null {
+  try {
+    const protocol = new URL(String(rawUrl ?? '')).protocol.toLowerCase();
+    if (protocol === 'ws:' || protocol === 'wss:') return 'websocket';
+    if (protocol === 'https:') return 'webtransport';
+  } catch (_) { /* fallthrough */ }
+  return null;
+}
+
+/** 旧版配置三键(ADMIN_WS_URL/WEB_MAP_TRANSPORT/WEB_TRANSPORT_URL)推导服务器地址。 */
+function legacyServerUrl(candidate: Record<string, unknown>) {
+  const transport = String(candidate.WEB_MAP_TRANSPORT ?? '').trim();
+  const wtUrl = typeof candidate.WEB_TRANSPORT_URL === 'string' ? candidate.WEB_TRANSPORT_URL.trim() : '';
+  if (transport === 'webtransport' && wtUrl) return wtUrl;
+  if (typeof candidate.ADMIN_WS_URL === 'string' && candidate.ADMIN_WS_URL.trim()) {
+    return candidate.ADMIN_WS_URL.trim();
+  }
+  return typeof candidate.SNAPSHOT_URL === 'string' ? candidate.SNAPSHOT_URL.trim() : '';
+}
+
+function sanitizeServerProfiles(rawProfiles: unknown): ServerProfile[] {
+  if (!Array.isArray(rawProfiles)) return [];
+  const profiles: ServerProfile[] = [];
+  for (const raw of rawProfiles) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const record = raw as Record<string, unknown>;
+    const name = String(record.name ?? '').trim().slice(0, 32);
+    const url = normalizeServerUrl(typeof record.url === 'string' ? record.url : '');
+    if (!name || !url) continue;
+    const reconnect = Number(record.reconnectIntervalMs);
+    profiles.push({
+      id: String(record.id ?? '').trim() || createServerProfileId(),
+      name,
+      url,
+      roomCode: normalizeRoomCode(record.roomCode),
+      reconnectIntervalMs: Number.isFinite(reconnect)
+        ? Math.max(200, Math.min(60000, Math.round(reconnect)))
+        : DEFAULT_CONFIG.RECONNECT_INTERVAL_MS,
+      targetDimension: typeof record.targetDimension === 'string' && record.targetDimension.trim()
+        ? record.targetDimension.trim()
+        : DEFAULT_CONFIG.TARGET_DIMENSION,
+    });
+    if (profiles.length >= SERVER_PROFILE_LIMIT) break;
+  }
+  return profiles;
 }
 
 export function normalizeWebTransportUrl(rawUrl: unknown) {
@@ -109,20 +163,16 @@ export function sanitizeConfig(candidate: Record<string, unknown> | null | undef
   const next = { ...DEFAULT_CONFIG };
   if (!candidate || typeof candidate !== 'object') return next;
 
-  const wsUrlCandidate =
-    typeof candidate.ADMIN_WS_URL === 'string' && candidate.ADMIN_WS_URL.trim()
-      ? candidate.ADMIN_WS_URL.trim()
-      : (typeof candidate.SNAPSHOT_URL === 'string' ? candidate.SNAPSHOT_URL.trim() : '');
-
-  if (wsUrlCandidate) {
-    next.ADMIN_WS_URL = normalizeWsUrl(wsUrlCandidate);
-  }
-  const transport = String(candidate.WEB_MAP_TRANSPORT ?? DEFAULT_CONFIG.WEB_MAP_TRANSPORT).trim();
-  next.WEB_MAP_TRANSPORT = (['websocket', 'webtransport'] as const).includes(transport as any)
-    ? (transport as 'websocket' | 'webtransport')
-    : DEFAULT_CONFIG.WEB_MAP_TRANSPORT;
-  const wtUrlCandidate = typeof candidate.WEB_TRANSPORT_URL === 'string' ? candidate.WEB_TRANSPORT_URL.trim() : '';
-  next.WEB_TRANSPORT_URL = wtUrlCandidate ? normalizeWebTransportUrl(wtUrlCandidate) : DEFAULT_CONFIG.WEB_TRANSPORT_URL;
+  const serverUrlCandidate =
+    typeof candidate.SERVER_URL === 'string' && candidate.SERVER_URL.trim()
+      ? candidate.SERVER_URL.trim()
+      : legacyServerUrl(candidate);
+  next.SERVER_URL = serverUrlCandidate ? (normalizeServerUrl(serverUrlCandidate) || DEFAULT_CONFIG.SERVER_URL) : DEFAULT_CONFIG.SERVER_URL;
+  next.SERVER_PROFILES = sanitizeServerProfiles(candidate.SERVER_PROFILES);
+  const activeProfileId = String(candidate.ACTIVE_SERVER_PROFILE_ID ?? '').trim();
+  next.ACTIVE_SERVER_PROFILE_ID = next.SERVER_PROFILES.some((profile) => profile.id === activeProfileId)
+    ? activeProfileId
+    : '';
   next.ROOM_CODE = normalizeRoomCode((candidate.ROOM_CODE ?? candidate.ROOM_ID ?? candidate.roomCode) as string);
   const tabHistoryMode = String(candidate.TAB_HISTORY_SYNC_MODE ?? DEFAULT_CONFIG.TAB_HISTORY_SYNC_MODE).trim();
   next.TAB_HISTORY_SYNC_MODE = (['off', 'on_demand', 'full'] as const).includes(tabHistoryMode as any)

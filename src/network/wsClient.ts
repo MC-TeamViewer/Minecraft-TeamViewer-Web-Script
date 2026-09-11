@@ -12,6 +12,7 @@ import {
   applyScopePatchMap,
   filterKnownUpserts,
   shouldResyncForScopeMissingBaseline,
+  transportKindFromUrl,
 } from '../utils/overlayUtils';
 import { normalizeDebugJsonValue } from '../utils/debugJson';
 import {
@@ -1348,10 +1349,11 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     latestBattleChunkMeta = {};
 
     const config = deps.getConfig();
-    const requestedTransport = String(config.WEB_MAP_TRANSPORT || 'websocket');
-    const wtUrl = requestedTransport === 'webtransport' ? String(config.WEB_TRANSPORT_URL || '') : '';
-    if (requestedTransport === 'webtransport' && !wtUrl) {
-      lastErrorText = 'WebTransport URL not configured';
+    // 传输方式只由 URL 前缀决定:ws/wss → WebSocket,https → WebTransport
+    const serverUrl = String(config.SERVER_URL || '').trim();
+    const requestedKind = transportKindFromUrl(serverUrl);
+    if (!serverUrl || !requestedKind) {
+      lastErrorText = 'Server URL not configured or unsupported scheme';
       emitStatus();
       scheduleReconnect();
       return;
@@ -1596,12 +1598,12 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       },
     };
 
-    if (requestedTransport === 'webtransport') {
+    if (requestedKind === 'webtransport') {
       transportKind = 'webtransport';
-      transport = sessionTransport = createWebTransportAdapter(wtUrl, events);
+      transport = sessionTransport = createWebTransportAdapter(serverUrl, events);
     } else {
       transportKind = 'websocket';
-      transport = sessionTransport = createWebSocketTransport(config.ADMIN_WS_URL, events);
+      transport = sessionTransport = createWebSocketTransport(serverUrl, events);
       webMapWs = (transport as unknown as { socket: WebSocket | null }).socket;
     }
     emitStatus();

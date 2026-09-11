@@ -4,10 +4,32 @@ export const STORAGE_KEY = APP_META.storageKey;
 export const ADMIN_NETWORK_PROTOCOL_VERSION = PROTOCOL_META.adminNetworkProtocolVersion;
 export const ADMIN_MIN_COMPATIBLE_NETWORK_PROTOCOL_VERSION = PROTOCOL_META.adminMinCompatibleNetworkProtocolVersion;
 export const LOCAL_PROGRAM_VERSION = `${APP_META.localProgramPrefix}-${__USERSCRIPT_VERSION__}`;
+
+/** 一份可命名的连接配置:URL 前缀决定传输方式(ws/wss → WebSocket,https → WebTransport)。 */
+export type ServerProfile = {
+  id: string;
+  name: string;
+  url: string;
+  roomCode: string;
+  reconnectIntervalMs: number;
+  targetDimension: string;
+};
+
+export const SERVER_PROFILE_LIMIT = 20;
+
+export function createServerProfileId() {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+  } catch (_) { /* 非 secure context 等场景回落 */ }
+  return `profile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export const DEFAULT_CONFIG = {
-  ADMIN_WS_URL: 'ws://127.0.0.1:8765/web-map/ws',
-  WEB_TRANSPORT_URL: '',
-  WEB_MAP_TRANSPORT: 'websocket',
+  SERVER_URL: 'ws://127.0.0.1:8765/web-map/ws',
+  SERVER_PROFILES: [] as ServerProfile[],
+  ACTIVE_SERVER_PROFILE_ID: '',
   ROOM_CODE: 'default',
   RECONNECT_INTERVAL_MS: 1000,
   TAB_HISTORY_SYNC_MODE: 'full',
