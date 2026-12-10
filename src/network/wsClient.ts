@@ -254,6 +254,9 @@ export function createWebMapWsClient(deps: WsClientDeps) {
   let lastWebMapMessageAt = 0;
   let serverProtocolVersion: string | null = null;
   let latestSnapshot: Snapshot = createEmptyWebMapSnapshot();
+  const playerMovementTimes = new Map<string, number>();
+  const movementFields = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'dimension'];
+  const movementFieldSet = new Set(movementFields);
   let pendingSnapshotChangeSet: SnapshotChangeSet | null = null;
   let snapshotNotificationFrame: number | ReturnType<typeof setTimeout> | null = null;
   let snapshotNotificationUsesRaf = false;
@@ -1083,14 +1086,40 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     }
   }
 
-  function applyWebMapDeltaMessage(message: WebMapInboundPacket, decodeMs = 0) {
+  function applyWebMapDeltaMessage(message: WebMapInboundPacket, decodeMs = 0, datagram = false) {
     if (!message || typeof message !== 'object') {
       return null;
     }
 
+    const time = message.server_time;
+    const stamp = typeof time === 'number' && Number.isFinite(time) && time > 0 ? time : undefined;
+
     if (message.type === 'snapshot_full') {
+      const players = (message.players && typeof message.players === 'object') ? message.players : {};
+      for (const id of playerMovementTimes.keys()) {
+        if (!Object.prototype.hasOwnProperty.call(players, id)) playerMovementTimes.delete(id);
+      }
+      if (stamp !== undefined) {
+        for (const [id, value] of Object.entries(players)) {
+          const previous = latestSnapshot.players[id];
+          const latestTime = playerMovementTimes.get(id) ?? 0;
+          if (previous && stamp < latestTime) {
+            const updated = { ...value };
+            for (const field of movementFields) {
+              if (Object.prototype.hasOwnProperty.call(previous, field)) {
+                (updated as Record<string, unknown>)[field] = (previous as Record<string, unknown>)[field];
+              } else {
+                delete (updated as Record<string, unknown>)[field];
+              }
+            }
+            players[id] = updated;
+          } else {
+            playerMovementTimes.set(id, stamp);
+          }
+        }
+      }
       latestSnapshot = {
-        players: (message.players && typeof message.players === 'object') ? message.players : {},
+        players,
         entities: (message.entities && typeof message.entities === 'object') ? message.entities : {},
         waypoints: (message.waypoints && typeof message.waypoints === 'object') ? message.waypoints : {},
         battleChunks: Array.isArray(message.battleChunks) ? message.battleChunks : [],
@@ -1126,6 +1155,37 @@ export function createWebMapWsClient(deps: WsClientDeps) {
     if (!latestSnapshot || typeof latestSnapshot !== 'object') {
       requestResync('patch_before_full_snapshot');
       return null;
+    }
+
+    const playerPatch = message.players;
+    if (playerPatch && typeof playerPatch === 'object') {
+      const scope = playerPatch as { upsert?: Record<string, unknown>; delete?: string[] };
+      const upserts: Record<string, unknown> = Object.create(null);
+      for (const [id, value] of Object.entries(scope.upsert ?? {})) {
+        const latestTime = playerMovementTimes.get(id) ?? 0;
+        if (datagram && stamp !== undefined && stamp <= latestTime) continue;
+        if ((!datagram && stamp === undefined) || !value || typeof value !== 'object') {
+          upserts[id] = value;
+          continue;
+        }
+        const fields = Object.entries(value).filter(([field]) => {
+          if (datagram) return movementFieldSet.has(field);
+          return stamp === undefined || stamp >= latestTime || !movementFieldSet.has(field);
+        });
+        if (!fields.length) continue;
+        upserts[id] = Object.fromEntries(fields);
+      }
+      if (datagram && !Object.keys(upserts).length) return null;
+      message = { ...message, players: { ...scope, upsert: upserts } };
+      for (const [id, fields] of Object.entries(upserts)) {
+        if (stamp !== undefined && fields && typeof fields === 'object'
+            && (Object.prototype.hasOwnProperty.call(latestSnapshot.players, id)
+              ? Object.keys(fields).some((field) => movementFieldSet.has(field))
+              : ['x', 'y', 'z', 'dimension'].every((field) => Object.prototype.hasOwnProperty.call(fields, field)))) {
+          playerMovementTimes.set(id, stamp);
+        }
+      }
+      for (const id of scope.delete ?? []) playerMovementTimes.delete(id);
     }
 
     const needResync =
@@ -1181,7 +1241,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       latestSnapshot.connections_count = Number(metaConnectionsCount);
     }
 
-    if (message.server_time !== undefined) {
+    if (!datagram && message.server_time !== undefined) {
       latestSnapshot.server_time = message.server_time;
     }
 
@@ -1259,6 +1319,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
       reconnectTimer = null;
     }
     latestSnapshot = createEmptyWebMapSnapshot();
+    playerMovementTimes.clear();
     tabHistoryEntries = {};
     tabHistoryHead = null;
     activeTabHistorySync = null;
@@ -1509,7 +1570,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
           lastSeenPlayers: undefined,
           playerMarks: undefined,
           meta: undefined,
-        } as WebMapInboundPacket);
+        } as WebMapInboundPacket, 0, true);
         if (changeSet) {
           enqueueSnapshotChanged(changeSet);
         }
@@ -1577,6 +1638,7 @@ export function createWebMapWsClient(deps: WsClientDeps) {
         transport = null;
         clearBattleChunkMetaTimer();
         latestSnapshot = createEmptyWebMapSnapshot();
+        playerMovementTimes.clear();
         tabHistoryEntries = {};
         tabHistoryHead = null;
         activeTabHistorySync = null;

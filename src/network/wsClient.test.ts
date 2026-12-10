@@ -2,6 +2,7 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   HandshakeAckSchema,
+  PatchSchema,
   TabHistoryCapabilitiesSchema,
   TabHistoryDigestSchema,
   TabHistoryEntrySchema,
@@ -218,9 +219,28 @@ class FakeWebTransport {
   static instances: FakeWebTransport[] = [];
   ready = Promise.resolve();
   closed = new Promise<never>(() => {});
-  incomingUnidirectionalStreams = {
-    getReader: () => ({ read: () => new Promise<never>(() => {}) }),
+  state!: ReadableStreamDefaultController<Uint8Array>;
+  movement!: ReadableStreamDefaultController<Uint8Array>;
+  incomingUnidirectionalStreams = new ReadableStream({
+    start: (controller) => controller.enqueue(new ReadableStream<Uint8Array>({
+      start: (state) => { this.state = state; },
+    })),
+  });
+  datagrams = {
+    readable: new ReadableStream<Uint8Array>({
+      start: (movement) => { this.movement = movement; },
+    }),
   };
+
+  async receive(payload: Uint8Array, unreliable = false) {
+    if (unreliable) {
+      this.movement.enqueue(payload);
+    } else {
+      expect(payload.length).toBeLessThan(128);
+      this.state.enqueue(new Uint8Array([payload.length, ...payload]));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
 
   constructor(public url: string, public options: { protocols: string[] }) {
     FakeWebTransport.instances.push(this);
@@ -261,6 +281,55 @@ describe('Transport is chosen by the server URL prefix', () => {
     expect(FakeWebTransport.instances[0].options.protocols).toEqual(['teamviewrelay.zstd.v1', 'teamviewrelay.plain.v1']);
     expect(FakeWebSocket.instances).toHaveLength(0);
     expect(client.isWsOpen()).toBe(true);
+  });
+
+  it('orders each player across WebTransport streams and datagrams', async () => {
+    vi.stubGlobal('WebTransport', FakeWebTransport);
+    vi.stubGlobal('window', { WebTransport: FakeWebTransport });
+    const client = createWebMapWsClient({
+      getConfig: () => ({ SERVER_URL: 'https://example.test/web-map/wt?suite=plain', ROOM_CODE: 'room' }),
+      onSnapshotChanged: () => {},
+      onAckMessage: () => {},
+      onWsStatusChanged: () => {},
+    });
+    client.connect();
+    try {
+      const socket = FakeWebTransport.instances[0];
+      await socket.receive(inbound('handshakeAck', create(HandshakeAckSchema, {
+        ready: true,
+        networkProtocolVersion: '0.9.0',
+      })));
+      const position = (id: string, x: number, serverTime?: number) => inbound('patch', create(PatchSchema, {
+        serverTime,
+        players: { upsert: [{ id, data: { x, y: 64, z: 0, dimension: 'overworld' } }] },
+      }));
+      await socket.receive(position('a', 1, 1));
+      await socket.receive(position('b', 1, 2));
+      await socket.receive(position('a', 20, 20), true);
+      await socket.receive(position('b', 30, 20), true);
+      await socket.receive(position('a', 10, 10), true);
+      await socket.receive(position('a', 99, 20), true);
+      await socket.receive(position('a', 15, 15));
+      expect(client.getSnapshot().players.a).toMatchObject({ x: 20 });
+      expect(client.getSnapshot().players.b).toMatchObject({ x: 30 });
+
+      await socket.receive(position('a', 40, 40), true);
+      await socket.receive(inbound('patch', create(PatchSchema, {
+        serverTime: 25,
+        players: { delete: ['a'] },
+      })));
+      await socket.receive(position('a', 21, 21), true);
+      expect(client.getSnapshot().players.a).toBeUndefined();
+      await socket.receive(position('a', 30, 30));
+      await socket.receive(position('a', 21, 21), true);
+      expect(client.getSnapshot().players.a).toMatchObject({ x: 30 });
+      await socket.receive(position('a', 40, 40), true);
+      expect(client.getSnapshot().players.a).toMatchObject({ x: 40 });
+      await socket.receive(position('b', 41), true);
+      expect(client.getSnapshot().players.b).toMatchObject({ x: 41 });
+    } finally {
+      client.cleanup();
+    }
   });
 
   it('stays on WebSocket when the server URL starts with ws', async () => {
