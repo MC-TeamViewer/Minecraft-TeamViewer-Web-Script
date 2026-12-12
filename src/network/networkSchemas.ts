@@ -34,6 +34,7 @@ export type PlayerData = {
   dimension: string;
   playerName?: string | null;
   playerUUID?: string | null;
+  playerUuidSourceKind?: number | null;
   health?: number;
   maxHealth?: number;
   armor?: number;
@@ -118,6 +119,7 @@ export type LastSeenPlayerData = {
   dimension: string;
   playerName: string;
   playerUUID: string;
+  playerUuidSourceKind?: number | null;
   lastSeenAtUtcMs: bigint;
   positionObservedAtUtcMs: bigint;
   offlineDetectedAtUtcMs: bigint;
@@ -133,6 +135,7 @@ export const PLAYER_DATA_RELIABILITY: Record<string, boolean> = {
   dimension: false,
   playerName: true,
   playerUUID: true,
+  playerUuidSourceKind: true,
   health: true,
   maxHealth: true,
   armor: true,
