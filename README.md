@@ -4,7 +4,7 @@
 
 相关组件：
 
-- [Minecraft-TeamViewer-Backend](https://github.com/MC-TeamViewer/Minecraft-TeamViewer-Backend)：提供 `/web-map/ws` 数据通道
+- [Minecraft-TeamViewer-Backend](https://github.com/MC-TeamViewer/Minecraft-TeamViewer-Backend)：提供 WebSocket 和 WebTransport 根路径入口
 - [Minecraft_TeamViewer](https://github.com/MC-TeamViewer/Minecraft_TeamViewer)：负责从 Minecraft 客户端上报团队状态
 - [map-nodemc-plugin-blocker](https://github.com/MC-TeamViewer/map-nodemc-plugin-blocker)：可选的 NodeMC 页面屏蔽脚本
 
@@ -83,16 +83,19 @@ pnpm build
 
 1. 安装脚本后打开受支持的 squaremap 页面。
 2. 打开脚本设置面板。
-3. 填写后端地址，例如 `ws://127.0.0.1:8765/web-map/ws`。WebTransport 默认关闭；显式
-   选择 `WebTransport` 时，还需填写 HTTPS URL，例如
-   `https://relay.example.com:8766/web-map/wt`，并确保后端 UDP 端口直连可达。
+3. 填写与 Mod 相同的地址，例如 `wss://relay.example.com`。裸域名或 HTTPS 地址（例如
+   `https://relay.example.com:8766`）使用 WebTransport，需后端启用并确保 UDP 端口直连可达。
 4. 设置房间号（`roomCode`），默认是 `default`。
 5. 应用连接设置并等待连接成功。
 6. 如果对应房间里已有 Mod 客户端上报状态，应能看到地图投影出现。
 
 当前默认连接地址：
 
-- `ws://127.0.0.1:8765/web-map/ws`
+- `ws://127.0.0.1:8765/`
+
+默认使用根路径 `/`，首帧握手识别身份，不自动探测或切换路径。旧后端需显式填写历史兼容（Legacy）路径
+`/web-map/ws`（WebSocket）或 `/web-map/wt`（WebTransport）。已保存的路径及自定义代理路径继续有效。
+脚本内部 DOM、样式和标记使用 `tvr-` 前缀，控制台调试入口为 `window.teamViewRelayDebug`。
 
 ### 传输与压缩
 
@@ -109,6 +112,7 @@ pnpm build
 - 输入框类选项采用手动确认，避免边输入边触发重连
 - 连接设置分组使用“应用连接设置”，保存后会触发重连
 - 在线玩家与离线玩家的图标、文字独立设置；离线玩家的悬停信息默认关闭
+- 地图玩家列表默认只搜索在线玩家。勾选“包括离线”可按玩家名或城镇搜索当前维度的离线记录，点击定位到最后已知位置，不影响地图上的离线图标显示设置。
 
 ### 配置导入 / 导出
 
@@ -133,7 +137,7 @@ Mod。判定优先级为“逐玩家标记 > 位置来源指定 > Mod 自动档�
 
 ### 页面上没有任何投影
 
-- 先确认后端已启动，并且脚本连接的是 `/web-map/ws`
+- 先确认后端已启动，并且所选传输协议和入口可用
 - 再确认 Minecraft Mod 也连接到了同一个后端
 - 最后确认双方 `roomCode` 一致
 

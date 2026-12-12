@@ -23,7 +23,8 @@ export function isLocalWebSocketHost(hostname: unknown) {
  * 把服务器地址规范化为可直连的 URL,传输方式由前缀唯一决定:
  * ws/wss → WebSocket,https → WebTransport(http 升 https,WebTransport 仅
  * https 可用;ws 按 host 是否 localhost 决定是否强制加密)。裸 host 无
- * scheme 时默认按 https/WebTransport 处理。路径为空按 scheme 补默认路径。
+ * scheme 时默认按 https/WebTransport 处理。URL 默认使用根路径，历史兼容
+ * 路径（Legacy /web-map/*）及自定义路径仅在显式填写时保留。
  * 空串/解析失败/未知 scheme 返回 '',由调用方决定回落值。
  */
 export function normalizeServerUrl(rawUrl: unknown) {
@@ -43,9 +44,7 @@ export function normalizeServerUrl(rawUrl: unknown) {
       return '';
     }
 
-    if (!parsed.pathname || parsed.pathname === '/') {
-      parsed.pathname = parsed.protocol === 'https:' ? '/web-map/wt' : '/web-map/ws';
-    }
+    if (parsed.username || parsed.password || parsed.hash || parsed.port === '0') return '';
     return parsed.toString();
   } catch (_) {
     return '';

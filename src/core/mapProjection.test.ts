@@ -126,7 +126,7 @@ describe('last seen marker presentation', () => {
     });
 
     expect(marker.tooltipEnabled).toBe(true);
-    expect(marker.html).toContain('nodemc-last-seen-anchor is-tooltip-enabled');
+    expect(marker.html).toContain('tvr-last-seen-anchor is-tooltip-enabled');
     expect(marker.tooltip).toContain('最后在线:');
     expect(marker.tooltip).toContain('坐标: 120, 64, -80');
   });

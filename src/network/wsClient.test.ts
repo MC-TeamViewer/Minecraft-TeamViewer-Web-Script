@@ -68,7 +68,7 @@ function emptyDigest() {
 function createClient(mode: 'full' | 'on_demand', changes: SnapshotChangeSet[] = []) {
   const client = createWebMapWsClient({
     getConfig: () => ({
-      SERVER_URL: 'ws://example.test/web-map/ws',
+      SERVER_URL: 'ws://example.test/',
       ROOM_CODE: 'room',
       RECONNECT_INTERVAL_MS: 60_000,
       TAB_HISTORY_SYNC_MODE: mode,
@@ -263,7 +263,7 @@ describe('Transport is chosen by the server URL prefix', () => {
     vi.stubGlobal('window', { WebTransport: FakeWebTransport });
     const client = createWebMapWsClient({
       getConfig: () => ({
-        SERVER_URL: 'https://example.test/web-map/wt',
+        SERVER_URL: 'https://example.test/',
         ROOM_CODE: 'room',
         RECONNECT_INTERVAL_MS: 60_000,
         TAB_HISTORY_SYNC_MODE: 'full',
@@ -277,7 +277,7 @@ describe('Transport is chosen by the server URL prefix', () => {
 
     expect(FakeWebTransport.instances).toHaveLength(1);
     // 快照首选项拼进 query(wasm 未就绪 → zstd),不建任何 WebSocket
-    expect(FakeWebTransport.instances[0].url).toBe('https://example.test/web-map/wt?suite=zstd');
+    expect(FakeWebTransport.instances[0].url).toBe('https://example.test/?suite=zstd');
     expect(FakeWebTransport.instances[0].options.protocols).toEqual(['teamviewrelay.zstd.v1', 'teamviewrelay.plain.v1']);
     expect(FakeWebSocket.instances).toHaveLength(0);
     expect(client.isWsOpen()).toBe(true);
@@ -287,7 +287,7 @@ describe('Transport is chosen by the server URL prefix', () => {
     vi.stubGlobal('WebTransport', FakeWebTransport);
     vi.stubGlobal('window', { WebTransport: FakeWebTransport });
     const client = createWebMapWsClient({
-      getConfig: () => ({ SERVER_URL: 'https://example.test/web-map/wt?suite=plain', ROOM_CODE: 'room' }),
+      getConfig: () => ({ SERVER_URL: 'https://example.test/?suite=plain', ROOM_CODE: 'room' }),
       onSnapshotChanged: () => {},
       onAckMessage: () => {},
       onWsStatusChanged: () => {},
@@ -341,6 +341,6 @@ describe('Transport is chosen by the server URL prefix', () => {
 
     expect(FakeWebSocket.instances).toHaveLength(1);
     expect(FakeWebTransport.instances).toHaveLength(0);
-    expect(socket.url).toBe('ws://example.test/web-map/ws');
+    expect(socket.url).toBe('ws://example.test/');
   });
 });

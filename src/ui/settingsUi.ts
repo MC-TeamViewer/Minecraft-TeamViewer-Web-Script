@@ -1,4 +1,4 @@
-import { App, createApp, reactive } from 'vue';
+import { App, createApp, nextTick, reactive } from 'vue';
 import OverlaySettingsPanel from './components/OverlaySettingsPanel.vue';
 import type { ServerProfile } from '../constants';
 
@@ -11,9 +11,10 @@ type PlayerOption = {
   teamColor: string | null;
 };
 
-type MapPlayerListItem = {
+export type MapPlayerListItem = {
   playerId: string;
   playerName: string;
+  lastSeenAt?: number;
   team: string;
   teamColor: string;
   town: string;
@@ -44,7 +45,7 @@ type SettingsUiDeps = {
   onServerFilterToggle: (enabled: boolean) => void;
   onTeamChanged: (team: string) => void;
   onPlayerSelectionChanged: () => void;
-  onTogglePlayerList: (visible: boolean) => void;
+  onTogglePlayerList: (visible: boolean, includeOffline: boolean) => void;
   onFocusMapPlayer: (playerId: string) => void;
   onOverviewDimensionChanged: (dimension: string) => void;
   onSelectServerProfile: (profileId: string) => void;
@@ -454,7 +455,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
   }
 
   function syncFabState() {
-    const fab = byId<HTMLButtonElement>('nodemc-overlay-fab');
+    const fab = byId<HTMLButtonElement>('tvr-overlay-fab');
     if (!fab) return;
     fab.textContent = panelVisible ? '×' : '⚙';
     fab.title = panelVisible ? '关闭 TeamViewRelay Overlay 设置' : '打开 TeamViewRelay Overlay 设置';
@@ -465,7 +466,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
   function setPanelVisible(visible: boolean) {
     const previous = panelVisible;
     panelVisible = Boolean(visible);
-    const panel = byId('nodemc-overlay-panel');
+    const panel = byId('tvr-overlay-panel');
     if (panel) {
       panel.style.display = panelVisible ? 'block' : 'none';
     }
@@ -479,8 +480,8 @@ export function createSettingsUi(deps: SettingsUiDeps) {
   }
 
   function updatePanelPositionNearFab() {
-    const fab = byId('nodemc-overlay-fab');
-    const panel = byId('nodemc-overlay-panel');
+    const fab = byId('tvr-overlay-fab');
+    const panel = byId('tvr-overlay-panel');
     if (!fab || !panel) return;
 
     const fabRect = fab.getBoundingClientRect();
@@ -529,7 +530,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
   }
 
   function setFabPosition(left: number, top: number, syncPanel = true) {
-    const fab = byId('nodemc-overlay-fab');
+    const fab = byId('tvr-overlay-fab');
     if (!fab) return { left, top };
     const clamped = clampPosition(fab, left, top);
     fab.style.left = `${Math.round(clamped.left)}px`;
@@ -541,7 +542,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
   }
 
   function setPanelPosition(left: number, top: number) {
-    const panel = byId('nodemc-overlay-panel');
+    const panel = byId('tvr-overlay-panel');
     if (!panel) return { left, top };
     const clamped = clampPosition(panel, left, top);
     panel.style.left = `${Math.round(clamped.left)}px`;
@@ -553,8 +554,8 @@ export function createSettingsUi(deps: SettingsUiDeps) {
 
   function mountVueUi(shadowRoot: ShadowRoot) {
     const mountPoint = document.createElement('div');
-    mountPoint.id = 'nodemc-overlay-vue-root';
-    const panel = byId('nodemc-overlay-panel');
+    mountPoint.id = 'tvr-overlay-vue-root';
+    const panel = byId('tvr-overlay-panel');
     if (!panel) return;
 
     panel.appendChild(mountPoint);
@@ -615,21 +616,21 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     uiIntegrityObserver?.observe(shadowRoot, { childList: true });
 
     const style = document.createElement('style');
-    style.id = 'nodemc-overlay-ui-style';
+    style.id = 'tvr-overlay-ui-style';
     style.textContent = deps.uiStyleText;
     shadowRoot.appendChild(style);
 
     const fab = document.createElement('button');
-    fab.id = 'nodemc-overlay-fab';
+    fab.id = 'tvr-overlay-fab';
     fab.type = 'button';
     fab.textContent = '⚙';
     fab.title = '打开 TeamViewRelay Overlay 设置';
     fab.setAttribute('aria-label', fab.title);
-    fab.setAttribute('aria-controls', 'nodemc-overlay-panel');
+    fab.setAttribute('aria-controls', 'tvr-overlay-panel');
     fab.setAttribute('aria-expanded', 'false');
 
     const panel = document.createElement('div');
-    panel.id = 'nodemc-overlay-panel';
+    panel.id = 'tvr-overlay-panel';
 
     shadowRoot.appendChild(fab);
     shadowRoot.appendChild(panel);
@@ -709,7 +710,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     const bindTitleDrag = () => {
       titleBindRafId = null;
       if (!uiMounted || !fab.isConnected || !panel.isConnected) return;
-      const titleBar = byId('nodemc-overlay-title');
+      const titleBar = byId('tvr-overlay-title');
       if (!titleBar) {
         titleBindRafId = PAGE.requestAnimationFrame(bindTitleDrag);
         return;
@@ -746,10 +747,10 @@ export function createSettingsUi(deps: SettingsUiDeps) {
       uiMounted &&
       host?.isConnected &&
       host.parentElement === document.body &&
-      root?.getElementById('nodemc-overlay-ui-style') &&
-      root.getElementById('nodemc-overlay-fab') &&
-      root.getElementById('nodemc-overlay-panel') &&
-      root.getElementById('nodemc-overlay-vue-root')
+      root?.getElementById('tvr-overlay-ui-style') &&
+      root.getElementById('tvr-overlay-fab') &&
+      root.getElementById('tvr-overlay-panel') &&
+      root.getElementById('tvr-overlay-vue-root')
     );
   }
 
@@ -817,7 +818,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
         scheduleIntegrityCheck();
         return;
       }
-      const fab = byId('nodemc-overlay-fab');
+      const fab = byId('tvr-overlay-fab');
       if (!fab) return;
       const rect = fab.getBoundingClientRect();
       setFabPosition(rect.left, rect.top, false);
@@ -1040,19 +1041,15 @@ export function createSettingsUi(deps: SettingsUiDeps) {
 
   function refreshMapPlayerList(players: MapPlayerListItem[]) {
     state.mapPlayers = Array.isArray(players) ? players : [];
-    state.overview.mapPlayerCount = state.mapPlayers.length;
-    if (state.playerListVisible && state.mapPlayers.length <= 0) {
-      state.playerListVisible = false;
-    }
   }
 
   function setPlayerListVisible(visible: boolean) {
-    const nextVisible = Boolean(visible);
-    if (nextVisible && state.overview.mapPlayerCount <= 0) {
-      state.playerListVisible = false;
-      return;
-    }
-    state.playerListVisible = nextVisible;
+    if (state.playerListVisible === visible) return;
+    state.playerListVisible = visible;
+    if (visible) nextTick(() => {
+      updatePanelPositionNearFab();
+      byId('tvr-overlay-player-list-popup')?.scrollIntoView({ block: 'nearest' });
+    });
   }
 
   function getMarkForm() {

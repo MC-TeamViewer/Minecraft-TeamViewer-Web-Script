@@ -51,7 +51,7 @@ import {
 import { createWebMapWsClient, type SnapshotChangeSet } from './network/wsClient';
 import { preloadZstdDictSupport } from './network/transports';
 import { createMapProjection } from './core/mapProjection';
-import { createSettingsUi } from './ui/settingsUi';
+import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
 
 (function () {
   'use strict';
@@ -98,15 +98,7 @@ import { createSettingsUi } from './ui/settingsUi';
     teamColor: string | null;
   };
 
-  type MapPlayerRow = {
-    playerId: string;
-    playerName: string;
-    team: string;
-    teamColor: string;
-    town: string;
-    townColor: string;
-    health: string;
-    armor: string;
+  type MapPlayerRow = MapPlayerListItem & {
     x: number;
     z: number;
   };
@@ -119,8 +111,10 @@ import { createSettingsUi } from './ui/settingsUi';
   const snapshotPlayerKeyById = new Map<string, string>();
   const playerSelectorRowById = new Map<string, PlayerSelectorRow>();
   const mapPlayerRowById = new Map<string, MapPlayerRow>();
+  let includeOffline = false;
+  let offlineMapRows: Map<string, MapPlayerRow> | null = null;
   let cachedPlayerSelectorRows: PlayerSelectorRow[] | null = null;
-  let cachedMapPlayerRows: Array<Omit<MapPlayerRow, 'x' | 'z'>> | null = null;
+  let cachedMapPlayerRows: MapPlayerListItem[] | null = null;
 
   let wsClient: ReturnType<typeof createWebMapWsClient> | null = null;
 
@@ -621,6 +615,9 @@ import { createSettingsUi } from './ui/settingsUi';
     for (const item of stats.dimensions) {
       append(item.dimension);
     }
+    for (const node of Object.values(snapshot?.lastSeenPlayers || {})) {
+      append(getPlayerDataNode(node)?.dimension);
+    }
 
     return ordered;
   }
@@ -777,10 +774,9 @@ import { createSettingsUi } from './ui/settingsUi';
     };
   }
 
-  function buildMapPlayerRow(playerId: string): MapPlayerRow | null {
+  function buildMapPlayerRow(playerId: string, data = getSnapshotPlayerData(playerId)): MapPlayerRow | null {
     const normalizedId = String(playerId || '').trim();
     if (!normalizedId) return null;
-    const data = getSnapshotPlayerData(normalizedId);
     if (!data) return null;
 
     const wantedDim = normalizeDimension(CONFIG.TARGET_DIMENSION);
@@ -882,6 +878,7 @@ import { createSettingsUi } from './ui/settingsUi';
 
   function rebuildMapPlayerRows() {
     mapPlayerRowById.clear();
+    offlineMapRows = null;
     const snapshotPlayers = getSnapshotPlayers();
     if (snapshotPlayers) {
       for (const playerId of Object.keys(snapshotPlayers)) {
@@ -918,9 +915,24 @@ import { createSettingsUi } from './ui/settingsUi';
     if (!mapPlayerListDirty && cachedMapPlayerRows) {
       return cachedMapPlayerRows;
     }
-    const nextRows = Array.from(mapPlayerRowById.values())
-      .sort((left, right) => left.playerName.localeCompare(right.playerName, 'zh-Hans-CN'))
-      .map(({ x, z, ...row }) => row);
+    const byName = (left: MapPlayerRow, right: MapPlayerRow) => left.playerName.localeCompare(right.playerName, 'zh-Hans-CN');
+    const rows = Array.from(mapPlayerRowById.values()).sort(byName);
+    if (includeOffline) {
+      if (!offlineMapRows) {
+        offlineMapRows = new Map();
+        for (const [key, node] of Object.entries(latestSnapshot?.lastSeenPlayers || {})) {
+          const data = getPlayerDataNode(node);
+          if (!data) continue;
+          const id = getTabPlayerIndexKey(data.playerUUID || key);
+          if (!id || snapshotPlayerKeyById.has(id)) continue;
+          const row = buildMapPlayerRow(id, data);
+          if (row) offlineMapRows.set(id, { ...row, lastSeenAt: Number(data.lastSeenAtUtcMs) });
+        }
+        offlineMapRows = new Map(Array.from(offlineMapRows.entries()).sort((a, b) => byName(a[1], b[1])));
+      }
+      for (const row of offlineMapRows.values()) rows.push(row);
+    }
+    const nextRows = rows.map(({ x, z, ...row }) => row);
     cachedMapPlayerRows = nextRows;
     mapPlayerListDirty = false;
     return nextRows;
@@ -969,8 +981,14 @@ import { createSettingsUi } from './ui/settingsUi';
       ]);
     }
 
+    const previousPlayerCount = snapshotPlayerKeyById.size;
     if (changeSet.dirtyScopes.players) updateSnapshotPlayerIndex(changeSet);
     const affectedTabPlayerIds = applyTabDirectoryChange(changeSet);
+    if (changeSet.dirtyScopes.lastSeenPlayers || affectedTabPlayerIds.size
+        || changeSet.deleteIds.players.length || previousPlayerCount !== snapshotPlayerKeyById.size) {
+      offlineMapRows = null;
+      if (includeOffline) invalidateMapPlayerListRows();
+    }
 
     for (const playerId of affectedTabPlayerIds) {
       upsertPlayerSelectorRow(playerId);
@@ -1417,7 +1435,7 @@ import { createSettingsUi } from './ui/settingsUi';
       return;
     }
 
-    const target = mapPlayerRowById.get(targetId) || null;
+    const target = mapPlayerRowById.get(targetId) || offlineMapRows?.get(targetId);
     if (!target) {
       lastErrorText = '目标玩家当前不在地图显示列表中';
       updateUiStatus();
@@ -1698,7 +1716,9 @@ import { createSettingsUi } from './ui/settingsUi';
       syncRelationUiState();
       updateUiStatus();
     },
-    onTogglePlayerList: (visible) => {
+    onTogglePlayerList: (visible, withOffline) => {
+      includeOffline = visible && withOffline;
+      invalidateMapPlayerListRows();
       settingsUi.setPlayerListVisible(Boolean(visible));
       flushVisiblePlayerUi({
         forceMapPlayerList: settingsUi.isPlayerListVisible(),
@@ -1868,8 +1888,6 @@ import { createSettingsUi } from './ui/settingsUi';
 
     PAGE.__TEAM_VIEW_RELAY_OVERLAY_DEBUG__ = debugApi;
     PAGE.teamViewRelayDebug = debugApi;
-    PAGE.__NODEMC_OVERLAY_DEBUG__ = debugApi;
-    PAGE.nodemcDebug = debugApi;
   }
 
   function cleanupAll() {
@@ -1894,13 +1912,11 @@ import { createSettingsUi } from './ui/settingsUi';
       mapProjection.cleanup();
       settingsUi.cleanup();
       wsClient?.prepareForPageUnload?.();
-      try { const s2 = document.getElementById('nodemc-projection-style'); if (s2) s2.remove(); } catch (_) {}
+      try { const s2 = document.getElementById('tvr-projection-style'); if (s2) s2.remove(); } catch (_) {}
 
       try { delete PAGE.__TEAM_VIEW_RELAY_OVERLAY_DEBUG__; } catch (_) {}
       try { delete PAGE.teamViewRelayDebug; } catch (_) {}
-      try { delete PAGE.__NODEMC_OVERLAY_DEBUG__; } catch (_) {}
       try { delete PAGE.__TEAM_VIEW_RELAY_OVERLAY__; } catch (_) {}
-      try { delete PAGE.__NODEMC_PLAYER_OVERLAY__; } catch (_) {}
 
       overlayStarted = false;
       deferredBootStarted = false;

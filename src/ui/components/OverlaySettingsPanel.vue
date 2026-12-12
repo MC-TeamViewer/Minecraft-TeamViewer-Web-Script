@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import type { MapPlayerListItem } from '../settingsUi';
 import { stringifyDebugJson } from '../../utils/debugJson';
 import { filterMapPlayerList, normalizeServerUrl, transportKindFromUrl } from '../../utils/overlayUtils';
 
@@ -8,17 +9,6 @@ type PlayerOption = {
   playerName: string;
   displayLabel: string;
   teamColor: string | null;
-};
-
-type MapPlayerListItem = {
-  playerId: string;
-  playerName: string;
-  team: string;
-  teamColor: string;
-  town: string;
-  townColor: string;
-  health: string;
-  armor: string;
 };
 
 type OverviewState = {
@@ -267,7 +257,7 @@ type OverlayUiActions = {
   onServerFilterToggle: (enabled: boolean) => void;
   onTeamChanged: (team: string) => void;
   onPlayerSelectionChanged: () => void;
-  onTogglePlayerList: (visible: boolean) => void;
+  onTogglePlayerList: (visible: boolean, includeOffline: boolean) => void;
   onFocusMapPlayer: (playerId: string) => void;
   onOverviewDimensionChanged: (dimension: string) => void;
   onSelectServerProfile: (profileId: string) => void;
@@ -296,6 +286,7 @@ const quickLabels = ['侦查', '重点观察', '突击组', '运输', '危险'];
 const hasPlayers = computed(() => props.state.players.length > 0);
 const hasMapPlayers = computed(() => props.state.mapPlayers.length > 0);
 const playerListSearch = ref('');
+const includeOffline = ref(false);
 const filteredMapPlayers = computed(() => filterMapPlayerList(props.state.mapPlayers, playerListSearch.value));
 const hasFilteredMapPlayers = computed(() => filteredMapPlayers.value.length > 0);
 const configMenuVisible = ref(false);
@@ -384,7 +375,7 @@ function saveConnectionSettings() {
 
 // 传输方式只由 URL 前缀决定,这里仅做展示;判定逻辑与 wsClient 同源
 const connectionTransportLabel = computed(() => {
-  const kind = transportKindFromUrl(String(props.state.form.SERVER_URL || '').trim());
+  const kind = transportKindFromUrl(normalizeServerUrl(props.state.form.SERVER_URL));
   if (kind === 'websocket') return 'WebSocket';
   if (kind === 'webtransport') return 'WebTransport';
   return '';
@@ -434,12 +425,12 @@ function saveDisplayInputs() {
 }
 
 function togglePlayerList() {
-  props.actions.onTogglePlayerList(!props.state.playerListVisible);
+  props.actions.onTogglePlayerList(!props.state.playerListVisible, includeOffline.value);
 }
 
 function closePlayerList() {
   playerListSearch.value = '';
-  props.actions.onTogglePlayerList(false);
+  props.actions.onTogglePlayerList(false, includeOffline.value);
 }
 
 function focusMapPlayer(playerId: string) {
@@ -512,7 +503,7 @@ function formatDimensionBucket(item: {
 </script>
 
 <template>
-  <div class="n-header" id="nodemc-overlay-title">
+  <div class="n-header" id="tvr-overlay-title">
     <div class="n-header-top">
       <div class="n-overview-copy">
         <div class="n-hero-title">{{ statusTitle }}</div>
@@ -538,7 +529,7 @@ function formatDimensionBucket(item: {
   <div class="n-primary-tabs">
     <button
       v-for="tab in primaryTabs"
-      :id="`nodemc-overlay-tab-${tab.page}`"
+      :id="`tvr-overlay-tab-${tab.page}`"
       :key="tab.page"
       type="button"
       class="n-tab-btn"
@@ -549,7 +540,7 @@ function formatDimensionBucket(item: {
     </button>
   </div>
 
-  <div class="n-page" :class="{ active: state.page === 'main' }" id="nodemc-overlay-page-main">
+  <div class="n-page" :class="{ active: state.page === 'main' }" id="tvr-overlay-page-main">
     <div class="n-metric-grid">
       <div class="n-metric-card">
         <div class="n-metric-label">房间号</div>
@@ -558,7 +549,7 @@ function formatDimensionBucket(item: {
       <div class="n-metric-card">
         <div class="n-metric-label">当前维度</div>
         <select
-          id="nodemc-overview-dimension-select"
+          id="tvr-overview-dimension-select"
           v-model="state.overview.targetDimension"
           class="n-metric-select"
           @change="onOverviewDimensionChanged"
@@ -597,61 +588,65 @@ function formatDimensionBucket(item: {
         </div>
         <div class="n-section-actions">
           <label class="n-check n-check-inline n-section-toggle" title="屏蔽原网页地图左/右键功能，保留拖拽与滚轮缩放">
-            <input v-model="state.form.BLOCK_MAP_LEFT_RIGHT_CLICK" @change="triggerAutoApply" id="nodemc-overlay-block-map-click" type="checkbox" />
+            <input v-model="state.form.BLOCK_MAP_LEFT_RIGHT_CLICK" @change="triggerAutoApply" id="tvr-overlay-block-map-click" type="checkbox" />
             <span>屏蔽地图左/右键</span>
           </label>
-          <button id="nodemc-overlay-open-config-menu" type="button" class="n-btn-ghost" @click="toggleConfigMenu">
+          <button id="tvr-overlay-open-config-menu" type="button" class="n-btn-ghost" @click="toggleConfigMenu">
             {{ configMenuVisible ? '收起工具' : '配置工具' }}
           </button>
         </div>
       </div>
 
       <div class="n-quick-grid">
-        <button id="nodemc-overlay-open-connection" type="button" class="n-link-btn n-quick-action" @click="setPage('connection')">
+        <button id="tvr-overlay-open-connection" type="button" class="n-link-btn n-quick-action" @click="setPage('connection')">
           <span>连接设置</span>
           <small>URL / 房间 / 重连</small>
         </button>
-        <button id="nodemc-overlay-open-mark" type="button" class="n-link-btn n-quick-action" @click="setPage('mark')">
+        <button id="tvr-overlay-open-mark" type="button" class="n-link-btn n-quick-action" @click="setPage('mark')">
           <span>敌友关系</span>
           <small>导入 Mod 档案与管理个人标记</small>
         </button>
-        <button id="nodemc-overlay-open-display" type="button" class="n-link-btn n-quick-action" @click="setPage('display')">
+        <button id="tvr-overlay-open-display" type="button" class="n-link-btn n-quick-action" @click="setPage('display')">
           <span>显示设置</span>
           <small>统一调整图标、文字、颜色和高亮效果</small>
         </button>
-        <button id="nodemc-overlay-open-player-list" type="button" class="n-link-btn n-quick-action" @click="togglePlayerList">
+        <button id="tvr-overlay-open-player-list" type="button" class="n-link-btn n-quick-action" @click="togglePlayerList">
           <span>地图玩家列表</span>
-          <small>{{ hasMapPlayers ? '点击查看并聚焦目标' : '当前暂无地图玩家' }}</small>
+          <small>搜索玩家或城镇</small>
         </button>
-        <button id="nodemc-overlay-refresh" type="button" class="n-link-btn n-quick-action" @click="actions.onRefresh">
+        <button id="tvr-overlay-refresh" type="button" class="n-link-btn n-quick-action" @click="actions.onRefresh">
           <span>立即重连</span>
           <small>用于连接异常或切服后刷新</small>
         </button>
-        <button id="nodemc-overlay-open-help" type="button" class="n-link-btn n-quick-action" @click="setPage('help')">
+        <button id="tvr-overlay-open-help" type="button" class="n-link-btn n-quick-action" @click="setPage('help')">
           <span>使用帮助</span>
           <small>首次接入和排错流程</small>
         </button>
       </div>
 
-      <div v-if="configMenuVisible" class="n-config-menu" id="nodemc-overlay-config-menu">
+      <div v-if="configMenuVisible" class="n-config-menu" id="tvr-overlay-config-menu">
         <div class="n-btns n-config-menu-items">
-          <button id="nodemc-overlay-reset" type="button" class="n-btn-ghost" @click="onResetFromMenu">重置</button>
-          <button id="nodemc-overlay-export-config" type="button" class="n-btn-ghost" @click="onExportConfigFromMenu">导出配置</button>
-          <button id="nodemc-overlay-import-config" type="button" class="n-btn-ghost" @click="onImportConfigFromMenu">导入配置</button>
+          <button id="tvr-overlay-reset" type="button" class="n-btn-ghost" @click="onResetFromMenu">重置</button>
+          <button id="tvr-overlay-export-config" type="button" class="n-btn-ghost" @click="onExportConfigFromMenu">导出配置</button>
+          <button id="tvr-overlay-import-config" type="button" class="n-btn-ghost" @click="onImportConfigFromMenu">导入配置</button>
         </div>
       </div>
     </div>
 
-    <div v-if="state.playerListVisible" class="n-player-list-popup" id="nodemc-overlay-player-list-popup">
+    <div v-if="state.playerListVisible" class="n-player-list-popup" id="tvr-overlay-player-list-popup">
       <div class="n-player-list-header">
-        <div class="n-player-list-title">地图玩家列表</div>
         <input
           v-model="playerListSearch"
           type="text"
           class="n-player-list-search"
+          aria-label="搜索玩家或城镇"
           placeholder="搜索玩家/城镇"
         >
-        <button id="nodemc-overlay-close-player-list" type="button" class="n-player-list-close" @click="closePlayerList">关闭</button>
+        <label class="n-check n-check-inline">
+          <input v-model="includeOffline" type="checkbox" @change="actions.onTogglePlayerList(true, includeOffline)">
+          包括离线
+        </label>
+        <button id="tvr-overlay-close-player-list" type="button" class="n-player-list-close" aria-label="关闭玩家列表" title="关闭玩家列表" @click="closePlayerList">×</button>
       </div>
       <div class="n-player-list-table-wrap">
         <table class="n-player-list-table">
@@ -671,19 +666,22 @@ function formatDimensionBucket(item: {
               class="n-player-list-row"
               @click="focusMapPlayer(item.playerId)"
             >
-              <td>{{ item.playerName }}</td>
+              <td :title="item.playerName">{{ item.playerName }}</td>
               <td>
                 <span class="n-team-chip" :style="{ color: item.teamColor, borderColor: `${item.teamColor}66`, background: `${item.teamColor}20` }">
                   {{ item.team }}
                 </span>
               </td>
               <td>
-                <span class="n-town-chip" :style="{ color: item.townColor, borderColor: `${item.townColor}66`, background: `${item.townColor}1f` }">
+                <span class="n-town-chip" :title="item.town" :style="{ color: item.townColor, borderColor: `${item.townColor}66`, background: `${item.townColor}1f` }">
                   {{ item.town }}
                 </span>
               </td>
-              <td>{{ item.health }}</td>
-              <td>{{ item.armor }}</td>
+              <td v-if="item.lastSeenAt != null" colspan="2" class="n-player-offline" :title="`最后在线：${formatTimestamp(item.lastSeenAt)}`">离线</td>
+              <template v-else>
+                <td>{{ item.health }}</td>
+                <td>{{ item.armor }}</td>
+              </template>
             </tr>
             <tr v-if="!hasMapPlayers">
               <td colspan="5" class="n-player-list-empty">当前地图暂无可显示玩家</td>
@@ -697,13 +695,13 @@ function formatDimensionBucket(item: {
     </div>
   </div>
 
-  <div class="n-page" :class="{ active: state.page === 'mark' }" id="nodemc-overlay-page-mark">
+  <div class="n-page" :class="{ active: state.page === 'mark' }" id="tvr-overlay-page-mark">
     <div class="n-nav-row">
       <div>
         <div class="n-subtitle" style="margin: 0">敌友关系</div>
         <div class="n-section-copy">所有设置仅保存在当前浏览器的这个地图站点，不会写入 TeamViewRelay 房间。</div>
       </div>
-      <button id="nodemc-overlay-back-main-from-mark" type="button" class="n-link-btn" @click="setPage('main')">返回概览</button>
+      <button id="tvr-overlay-back-main-from-mark" type="button" class="n-link-btn" @click="setPage('main')">返回概览</button>
     </div>
 
     <div class="n-card">
@@ -721,8 +719,8 @@ function formatDimensionBucket(item: {
         1. 游戏内运行 <code>/town</code> 或 <code>/t</code>；2. 在 Mod 的“Tab 标签敌我识别”插件页点击复制；3. 回到这里导入。
       </div>
       <div class="n-btns">
-        <button id="nodemc-relation-import" type="button" class="n-btn-primary" @click="actions.onRelationImportRequest">从剪贴板导入</button>
-        <button v-if="state.relation.profile" id="nodemc-relation-clear" type="button" class="n-btn-ghost" @click="actions.onRelationProfileClear">清除 Mod 档案</button>
+        <button id="tvr-relation-import" type="button" class="n-btn-primary" @click="actions.onRelationImportRequest">从剪贴板导入</button>
+        <button v-if="state.relation.profile" id="tvr-relation-clear" type="button" class="n-btn-ghost" @click="actions.onRelationProfileClear">清除 Mod 档案</button>
       </div>
 
       <div v-if="state.relation.importVisible" class="n-card full-width">
@@ -731,7 +729,7 @@ function formatDimensionBucket(item: {
           <textarea
             ref="relationPasteInput"
             v-model="state.relation.importText"
-            id="nodemc-relation-import-text"
+            id="tvr-relation-import-text"
             rows="5"
             placeholder="粘贴 Mod 复制的 team_view_relay_relation_profile JSON"
             @input="onRelationImportInput"
@@ -751,7 +749,7 @@ function formatDimensionBucket(item: {
           </div>
         </template>
         <div class="n-btns full-width">
-          <button v-if="state.relation.preview" id="nodemc-relation-import-confirm" type="button" class="n-btn-primary" @click="actions.onRelationImportConfirm">替换 Mod 自动档案</button>
+          <button v-if="state.relation.preview" id="tvr-relation-import-confirm" type="button" class="n-btn-primary" @click="actions.onRelationImportConfirm">替换 Mod 自动档案</button>
           <button type="button" class="n-btn-ghost" @click="actions.onRelationImportCancel">取消</button>
         </div>
       </div>
@@ -771,7 +769,7 @@ function formatDimensionBucket(item: {
       <div class="n-section-copy">仅保存在此浏览器，不会发送到房间或 Mod。</div>
       <div class="n-row full-width">
         <select
-          id="nodemc-mark-player-select"
+          id="tvr-mark-player-select"
           v-model="state.selectedPlayerId"
           :class="{ 'is-placeholder': !state.selectedPlayerId }"
           @change="onPlayerSelectionChanged"
@@ -797,20 +795,20 @@ function formatDimensionBucket(item: {
         <label>颜色(#RRGGBB)</label>
         <div class="n-color-input-wrap">
           <span class="n-color-swatch" :style="{ background: state.mark.color || '#94a3b8' }"></span>
-          <input id="nodemc-mark-color-advanced" v-model="state.mark.color" type="text" placeholder="#ef4444" />
+          <input id="tvr-mark-color-advanced" v-model="state.mark.color" type="text" placeholder="#ef4444" />
         </div>
       </div>
       <div class="n-row">
         <label>标签(可选)</label>
-        <input id="nodemc-mark-label-advanced" v-model="state.mark.label" type="text" placeholder="例如：突击组 / 重点观察" />
+        <input id="tvr-mark-label-advanced" v-model="state.mark.label" type="text" placeholder="例如：突击组 / 重点观察" />
       </div>
       <div class="n-chip-list full-width">
         <button v-for="label in quickLabels" :key="label" type="button" class="n-chip-btn" @click="applyQuickLabel(label)">{{ label }}</button>
       </div>
       <div class="n-btns">
-        <button id="nodemc-mark-apply" type="button" class="n-btn-primary" @click="actions.onMarkApply">应用标记</button>
-        <button id="nodemc-mark-clear" type="button" class="n-btn-ghost" @click="actions.onMarkClear">清除该玩家</button>
-        <button id="nodemc-mark-clear-all" type="button" class="n-btn-danger" @click="actions.onMarkClearAll">清空全部标记</button>
+        <button id="tvr-mark-apply" type="button" class="n-btn-primary" @click="actions.onMarkApply">应用标记</button>
+        <button id="tvr-mark-clear" type="button" class="n-btn-ghost" @click="actions.onMarkClear">清除该玩家</button>
+        <button id="tvr-mark-clear-all" type="button" class="n-btn-danger" @click="actions.onMarkClearAll">清空全部标记</button>
       </div>
     </div>
 
@@ -818,71 +816,71 @@ function formatDimensionBucket(item: {
       <div class="n-subtitle">手动补充标签</div>
       <div class="n-row">
         <label>友军标签（逗号分隔，模糊包含匹配）</label>
-        <input v-model="state.form.FRIENDLY_TAGS" @input="markMainTextDirty" id="nodemc-overlay-friendly-tags" type="text" placeholder="盟友城,队友" />
+        <input v-model="state.form.FRIENDLY_TAGS" @input="markMainTextDirty" id="tvr-overlay-friendly-tags" type="text" placeholder="盟友城,队友" />
       </div>
       <div class="n-row">
         <label>敌军标签（逗号分隔，模糊包含匹配）</label>
-        <input v-model="state.form.ENEMY_TAGS" @input="markMainTextDirty" id="nodemc-overlay-enemy-tags" type="text" placeholder="敌对城,红队" />
+        <input v-model="state.form.ENEMY_TAGS" @input="markMainTextDirty" id="tvr-overlay-enemy-tags" type="text" placeholder="敌对城,红队" />
       </div>
-      <label class="n-check full-width"><input v-model="state.form.AUTO_TEAM_FROM_NAME" @change="triggerAutoApply" id="nodemc-overlay-auto-team" type="checkbox" />启用 Mod 档案与手动标签自动识别</label>
+      <label class="n-check full-width"><input v-model="state.form.AUTO_TEAM_FROM_NAME" @change="triggerAutoApply" id="tvr-overlay-auto-team" type="checkbox" />启用 Mod 档案与手动标签自动识别</label>
       <div class="n-btns">
-        <button id="nodemc-overlay-save" type="button" class="n-btn-primary" :disabled="!state.dirty.mainText" @click="saveMainText">保存识别规则</button>
+        <button id="tvr-overlay-save" type="button" class="n-btn-primary" :disabled="!state.dirty.mainText" @click="saveMainText">保存识别规则</button>
       </div>
       <div v-if="state.dirty.mainText" class="n-dirty-hint">标签规则已修改，点击“保存识别规则”后生效</div>
     </div>
   </div>
 
-  <div class="n-page" :class="{ active: state.page === 'display' }" id="nodemc-overlay-page-display">
+  <div class="n-page" :class="{ active: state.page === 'display' }" id="tvr-overlay-page-display">
     <div class="n-nav-row">
       <div>
         <div class="n-subtitle" style="margin: 0">显示设置</div>
       </div>
-      <button id="nodemc-overlay-back-main-from-display" type="button" class="n-link-btn" @click="setPage('main')">返回概览</button>
+      <button id="tvr-overlay-back-main-from-display" type="button" class="n-link-btn" @click="setPage('main')">返回概览</button>
     </div>
 
     <div class="n-card">
       <div class="n-subtitle">玩家显示</div>
       <div class="n-subtitle">在线玩家</div>
-      <label class="n-check"><input v-model="state.form.SHOW_ONLINE_PLAYER_ICON" @change="triggerAutoApply" id="nodemc-overlay-show-online-player-icon" type="checkbox" />显示图标（图标中心对准玩家坐标）</label>
-      <label class="n-check"><input v-model="state.form.SHOW_ONLINE_PLAYER_TEXT" @change="triggerAutoApply" id="nodemc-overlay-show-online-player-text" type="checkbox" />显示文字（仅文字时左端对准玩家坐标）</label>
+      <label class="n-check"><input v-model="state.form.SHOW_ONLINE_PLAYER_ICON" @change="triggerAutoApply" id="tvr-overlay-show-online-player-icon" type="checkbox" />显示图标（图标中心对准玩家坐标）</label>
+      <label class="n-check"><input v-model="state.form.SHOW_ONLINE_PLAYER_TEXT" @change="triggerAutoApply" id="tvr-overlay-show-online-player-text" type="checkbox" />显示文字（仅文字时左端对准玩家坐标）</label>
       <div class="n-subtitle">离线玩家</div>
-      <label class="n-check"><input v-model="state.form.SHOW_LAST_SEEN_PLAYERS" @change="triggerAutoApply" id="nodemc-overlay-show-last-seen" type="checkbox" />显示最后出现位置</label>
-      <label class="n-check"><input v-model="state.form.SHOW_OFFLINE_PLAYER_ICON" @change="triggerAutoApply" id="nodemc-overlay-show-offline-player-icon" type="checkbox" />显示图标</label>
-      <label class="n-check"><input v-model="state.form.SHOW_OFFLINE_PLAYER_TEXT" @change="triggerAutoApply" id="nodemc-overlay-show-offline-player-text" type="checkbox" />显示文字</label>
-      <label class="n-check"><input v-model="state.form.SHOW_OFFLINE_PLAYER_TOOLTIP" @change="triggerAutoApply" id="nodemc-overlay-show-offline-player-tooltip" type="checkbox" />悬停显示最后在线时间和坐标</label>
+      <label class="n-check"><input v-model="state.form.SHOW_LAST_SEEN_PLAYERS" @change="triggerAutoApply" id="tvr-overlay-show-last-seen" type="checkbox" />显示最后出现位置</label>
+      <label class="n-check"><input v-model="state.form.SHOW_OFFLINE_PLAYER_ICON" @change="triggerAutoApply" id="tvr-overlay-show-offline-player-icon" type="checkbox" />显示图标</label>
+      <label class="n-check"><input v-model="state.form.SHOW_OFFLINE_PLAYER_TEXT" @change="triggerAutoApply" id="tvr-overlay-show-offline-player-text" type="checkbox" />显示文字</label>
+      <label class="n-check"><input v-model="state.form.SHOW_OFFLINE_PLAYER_TOOLTIP" @change="triggerAutoApply" id="tvr-overlay-show-offline-player-tooltip" type="checkbox" />悬停显示最后在线时间和坐标</label>
     </div>
 
     <div class="n-card">
       <div class="n-subtitle">其他地图元素</div>
-      <label class="n-check"><input v-model="state.form.SHOW_CAPTURE_INFO" @change="triggerAutoApply" id="nodemc-overlay-show-capture-info" type="checkbox" />显示插旗信息</label>
-      <label class="n-check"><input v-model="state.form.SHOW_WAYPOINT_ICON" @change="triggerAutoApply" id="nodemc-overlay-show-waypoint-icon" type="checkbox" />显示报点图标（图标中心对准报点坐标）</label>
-      <label class="n-check"><input v-model="state.form.SHOW_WAYPOINT_TEXT" @change="triggerAutoApply" id="nodemc-overlay-show-waypoint-text" type="checkbox" />显示报点文字（文字左端对准报点坐标，带浅色半透明背景）</label>
-      <label class="n-check"><input v-model="state.form.SHOW_HORSE_ENTITIES" @change="triggerAutoApply" id="nodemc-overlay-show-horse-entities" type="checkbox" />是否显示马实体</label>
-      <label class="n-check"><input v-model="state.form.SHOW_HORSE_TEXT" @change="triggerAutoApply" id="nodemc-overlay-show-horse-text" type="checkbox" />显示马文字信息</label>
+      <label class="n-check"><input v-model="state.form.SHOW_CAPTURE_INFO" @change="triggerAutoApply" id="tvr-overlay-show-capture-info" type="checkbox" />显示插旗信息</label>
+      <label class="n-check"><input v-model="state.form.SHOW_WAYPOINT_ICON" @change="triggerAutoApply" id="tvr-overlay-show-waypoint-icon" type="checkbox" />显示报点图标（图标中心对准报点坐标）</label>
+      <label class="n-check"><input v-model="state.form.SHOW_WAYPOINT_TEXT" @change="triggerAutoApply" id="tvr-overlay-show-waypoint-text" type="checkbox" />显示报点文字（文字左端对准报点坐标，带浅色半透明背景）</label>
+      <label class="n-check"><input v-model="state.form.SHOW_HORSE_ENTITIES" @change="triggerAutoApply" id="tvr-overlay-show-horse-entities" type="checkbox" />是否显示马实体</label>
+      <label class="n-check"><input v-model="state.form.SHOW_HORSE_TEXT" @change="triggerAutoApply" id="tvr-overlay-show-horse-text" type="checkbox" />显示马文字信息</label>
       <div class="n-subtitle">全局地图文字</div>
-      <label class="n-check"><input v-model="state.form.SHOW_LABEL_TEAM_INFO" @change="triggerAutoApply" id="nodemc-overlay-show-team-info" type="checkbox" />地图文字显示阵营信息</label>
-      <label class="n-check"><input v-model="state.form.SHOW_LABEL_TOWN_INFO" @change="triggerAutoApply" id="nodemc-overlay-show-town-info" type="checkbox" />地图文字显示城镇信息</label>
-      <label class="n-check"><input v-model="state.form.SHOW_COORDS" @change="triggerAutoApply" id="nodemc-overlay-coords" type="checkbox" />显示坐标</label>
-      <label class="n-check"><input v-model="state.form.SHOW_BATTLE_CHUNK_LAYER" @change="triggerAutoApply" id="nodemc-overlay-show-battle-chunk-layer" type="checkbox" />显示战局区块色块层</label>
+      <label class="n-check"><input v-model="state.form.SHOW_LABEL_TEAM_INFO" @change="triggerAutoApply" id="tvr-overlay-show-team-info" type="checkbox" />地图文字显示阵营信息</label>
+      <label class="n-check"><input v-model="state.form.SHOW_LABEL_TOWN_INFO" @change="triggerAutoApply" id="tvr-overlay-show-town-info" type="checkbox" />地图文字显示城镇信息</label>
+      <label class="n-check"><input v-model="state.form.SHOW_COORDS" @change="triggerAutoApply" id="tvr-overlay-coords" type="checkbox" />显示坐标</label>
+      <label class="n-check"><input v-model="state.form.SHOW_BATTLE_CHUNK_LAYER" @change="triggerAutoApply" id="tvr-overlay-show-battle-chunk-layer" type="checkbox" />显示战局区块色块层</label>
     </div>
 
     <div class="n-card">
       <div class="n-subtitle">大小设置</div>
       <div class="n-row">
         <label>玩家图标大小(px)</label>
-        <input v-model="state.form.PLAYER_ICON_SIZE" @input="markDisplayInputsDirty" id="nodemc-overlay-player-icon-size" type="number" min="6" max="40" step="1" />
+        <input v-model="state.form.PLAYER_ICON_SIZE" @input="markDisplayInputsDirty" id="tvr-overlay-player-icon-size" type="number" min="6" max="40" step="1" />
       </div>
       <div class="n-row">
         <label>玩家文字大小(px)</label>
-        <input v-model="state.form.PLAYER_TEXT_SIZE" @input="markDisplayInputsDirty" id="nodemc-overlay-player-text-size" type="number" min="8" max="32" step="1" />
+        <input v-model="state.form.PLAYER_TEXT_SIZE" @input="markDisplayInputsDirty" id="tvr-overlay-player-text-size" type="number" min="8" max="32" step="1" />
       </div>
       <div class="n-row">
         <label>马图标大小(px)</label>
-        <input v-model="state.form.HORSE_ICON_SIZE" @input="markDisplayInputsDirty" id="nodemc-overlay-horse-icon-size" type="number" min="6" max="40" step="1" />
+        <input v-model="state.form.HORSE_ICON_SIZE" @input="markDisplayInputsDirty" id="tvr-overlay-horse-icon-size" type="number" min="6" max="40" step="1" />
       </div>
       <div class="n-row">
         <label>马文字大小(px)</label>
-        <input v-model="state.form.HORSE_TEXT_SIZE" @input="markDisplayInputsDirty" id="nodemc-overlay-horse-text-size" type="number" min="8" max="32" step="1" />
+        <input v-model="state.form.HORSE_TEXT_SIZE" @input="markDisplayInputsDirty" id="tvr-overlay-horse-text-size" type="number" min="8" max="32" step="1" />
       </div>
     </div>
 
@@ -892,21 +890,21 @@ function formatDimensionBucket(item: {
         <label>友军颜色(#RRGGBB)</label>
         <div class="n-color-input-wrap">
           <span class="n-color-swatch" :style="{ background: state.form.TEAM_COLOR_FRIENDLY || '#3b82f6' }"></span>
-          <input v-model="state.form.TEAM_COLOR_FRIENDLY" @input="markDisplayInputsDirty" id="nodemc-overlay-team-friendly-color" type="text" placeholder="#3b82f6" />
+          <input v-model="state.form.TEAM_COLOR_FRIENDLY" @input="markDisplayInputsDirty" id="tvr-overlay-team-friendly-color" type="text" placeholder="#3b82f6" />
         </div>
       </div>
       <div class="n-row">
         <label>中立颜色(#RRGGBB)</label>
         <div class="n-color-input-wrap">
           <span class="n-color-swatch" :style="{ background: state.form.TEAM_COLOR_NEUTRAL || '#94a3b8' }"></span>
-          <input v-model="state.form.TEAM_COLOR_NEUTRAL" @input="markDisplayInputsDirty" id="nodemc-overlay-team-neutral-color" type="text" placeholder="#94a3b8" />
+          <input v-model="state.form.TEAM_COLOR_NEUTRAL" @input="markDisplayInputsDirty" id="tvr-overlay-team-neutral-color" type="text" placeholder="#94a3b8" />
         </div>
       </div>
       <div class="n-row">
         <label>敌军颜色(#RRGGBB)</label>
         <div class="n-color-input-wrap">
           <span class="n-color-swatch" :style="{ background: state.form.TEAM_COLOR_ENEMY || '#ef4444' }"></span>
-          <input v-model="state.form.TEAM_COLOR_ENEMY" @input="markDisplayInputsDirty" id="nodemc-overlay-team-enemy-color" type="text" placeholder="#ef4444" />
+          <input v-model="state.form.TEAM_COLOR_ENEMY" @input="markDisplayInputsDirty" id="tvr-overlay-team-enemy-color" type="text" placeholder="#ef4444" />
         </div>
       </div>
     </div>
@@ -915,123 +913,123 @@ function formatDimensionBucket(item: {
       <div class="n-subtitle">战局区块层</div>
       <div class="n-row">
         <label>色块透明度（0.02 ~ 0.95）</label>
-        <input v-model="state.form.BATTLE_CHUNK_FILL_OPACITY" @input="markDisplayInputsDirty" id="nodemc-overlay-battle-chunk-opacity" type="number" min="0.02" max="0.95" step="0.01" />
+        <input v-model="state.form.BATTLE_CHUNK_FILL_OPACITY" @input="markDisplayInputsDirty" id="tvr-overlay-battle-chunk-opacity" type="number" min="0.02" max="0.95" step="0.01" />
       </div>
-      <label class="n-check"><input v-model="state.form.BATTLE_CHUNK_SHOW_ZONE" @change="triggerAutoApply" id="nodemc-overlay-battle-chunk-zone" type="checkbox" />显示战区区块</label>
-      <label class="n-check"><input v-model="state.form.BATTLE_CHUNK_HIGHLIGHT_CORE" @change="triggerAutoApply" id="nodemc-overlay-battle-chunk-core-highlight" type="checkbox" />高亮核心区块描边</label>
+      <label class="n-check"><input v-model="state.form.BATTLE_CHUNK_SHOW_ZONE" @change="triggerAutoApply" id="tvr-overlay-battle-chunk-zone" type="checkbox" />显示战区区块</label>
+      <label class="n-check"><input v-model="state.form.BATTLE_CHUNK_HIGHLIGHT_CORE" @change="triggerAutoApply" id="tvr-overlay-battle-chunk-core-highlight" type="checkbox" />高亮核心区块描边</label>
       <div class="n-row">
         <label>核心描边颜色(#RRGGBB)</label>
         <div class="n-color-input-wrap">
           <span class="n-color-swatch" :style="{ background: state.form.BATTLE_CHUNK_CORE_HIGHLIGHT_COLOR || '#FF4DFF' }"></span>
-          <input v-model="state.form.BATTLE_CHUNK_CORE_HIGHLIGHT_COLOR" @input="markDisplayInputsDirty" id="nodemc-overlay-battle-chunk-core-highlight-color" type="text" placeholder="#FF4DFF" />
+          <input v-model="state.form.BATTLE_CHUNK_CORE_HIGHLIGHT_COLOR" @input="markDisplayInputsDirty" id="tvr-overlay-battle-chunk-core-highlight-color" type="text" placeholder="#FF4DFF" />
         </div>
       </div>
-      <label class="n-check"><input v-model="state.form.BATTLE_CHUNK_SHOW_OUTLINE" @change="triggerAutoApply" id="nodemc-overlay-battle-chunk-outline" type="checkbox" />显示区块描边</label>
-      <label class="n-check"><input v-model="state.form.BATTLE_CHUNK_DEBUG" @change="triggerAutoApply" id="nodemc-overlay-battle-chunk-debug" type="checkbox" />显示战局区块调试信息</label>
+      <label class="n-check"><input v-model="state.form.BATTLE_CHUNK_SHOW_OUTLINE" @change="triggerAutoApply" id="tvr-overlay-battle-chunk-outline" type="checkbox" />显示区块描边</label>
+      <label class="n-check"><input v-model="state.form.BATTLE_CHUNK_DEBUG" @change="triggerAutoApply" id="tvr-overlay-battle-chunk-debug" type="checkbox" />显示战局区块调试信息</label>
     </div>
 
     <div class="n-card">
       <div class="n-subtitle">上报玩家特殊显示</div>
       <div class="n-row">
         <label>视野圆圈半径 r（方块）</label>
-        <input v-model="state.form.REPORTER_VISION_RADIUS" @input="markDisplayInputsDirty" id="nodemc-overlay-reporter-vision-radius" type="number" min="8" max="4096" step="1" />
+        <input v-model="state.form.REPORTER_VISION_RADIUS" @input="markDisplayInputsDirty" id="tvr-overlay-reporter-vision-radius" type="number" min="8" max="4096" step="1" />
       </div>
       <div class="n-row">
         <label>上报玩家范围颜色（#RRGGBB，留空跟随阵营色）</label>
         <div class="n-color-input-wrap">
           <span class="n-color-swatch" :style="{ background: state.form.REPORTER_EFFECT_COLOR || state.form.TEAM_COLOR_FRIENDLY || '#3b82f6' }"></span>
-          <input v-model="state.form.REPORTER_EFFECT_COLOR" @input="markDisplayInputsDirty" id="nodemc-overlay-reporter-effect-color" type="text" placeholder="#3b82f6" />
+          <input v-model="state.form.REPORTER_EFFECT_COLOR" @input="markDisplayInputsDirty" id="tvr-overlay-reporter-effect-color" type="text" placeholder="#3b82f6" />
         </div>
       </div>
       <div class="n-row">
         <label>视野圆圈透明度（0.02 ~ 0.9）</label>
-        <input v-model="state.form.REPORTER_VISION_OPACITY" @input="markDisplayInputsDirty" id="nodemc-overlay-reporter-vision-opacity" type="number" min="0.02" max="0.9" step="0.01" />
+        <input v-model="state.form.REPORTER_VISION_OPACITY" @input="markDisplayInputsDirty" id="tvr-overlay-reporter-vision-opacity" type="number" min="0.02" max="0.9" step="0.01" />
       </div>
       <div class="n-row">
         <label>区块半径 l（按玩家所在区块向外）</label>
-        <input v-model="state.form.REPORTER_CHUNK_RADIUS" @input="markDisplayInputsDirty" id="nodemc-overlay-reporter-chunk-radius" type="number" min="1" max="64" step="1" />
+        <input v-model="state.form.REPORTER_CHUNK_RADIUS" @input="markDisplayInputsDirty" id="tvr-overlay-reporter-chunk-radius" type="number" min="1" max="64" step="1" />
       </div>
       <div class="n-row">
         <label>区块范围透明度（0.02 ~ 0.9）</label>
-        <input v-model="state.form.REPORTER_CHUNK_OPACITY" @input="markDisplayInputsDirty" id="nodemc-overlay-reporter-chunk-opacity" type="number" min="0.02" max="0.9" step="0.01" />
+        <input v-model="state.form.REPORTER_CHUNK_OPACITY" @input="markDisplayInputsDirty" id="tvr-overlay-reporter-chunk-opacity" type="number" min="0.02" max="0.9" step="0.01" />
       </div>
-      <label class="n-check"><input v-model="state.form.REPORTER_STAR_ICON" @change="triggerAutoApply" id="nodemc-overlay-reporter-star" type="checkbox" />上报玩家图标使用高亮描边标识（替换普通圆点）</label>
-      <label class="n-check"><input v-model="state.form.REPORTER_VISION_CIRCLE_ENABLED" @change="triggerAutoApply" id="nodemc-overlay-reporter-vision-circle" type="checkbox" />显示上报玩家视野圆圈</label>
-      <label class="n-check"><input v-model="state.form.REPORTER_CHUNK_AREA_ENABLED" @change="triggerAutoApply" id="nodemc-overlay-reporter-chunk-area" type="checkbox" />显示上报玩家区块范围</label>
+      <label class="n-check"><input v-model="state.form.REPORTER_STAR_ICON" @change="triggerAutoApply" id="tvr-overlay-reporter-star" type="checkbox" />上报玩家图标使用高亮描边标识（替换普通圆点）</label>
+      <label class="n-check"><input v-model="state.form.REPORTER_VISION_CIRCLE_ENABLED" @change="triggerAutoApply" id="tvr-overlay-reporter-vision-circle" type="checkbox" />显示上报玩家视野圆圈</label>
+      <label class="n-check"><input v-model="state.form.REPORTER_CHUNK_AREA_ENABLED" @change="triggerAutoApply" id="tvr-overlay-reporter-chunk-area" type="checkbox" />显示上报玩家区块范围</label>
     </div>
 
     <div class="n-btns">
-      <button id="nodemc-overlay-save-display" type="button" class="n-btn-primary" :disabled="!state.dirty.displayInputs" @click="saveDisplayInputs">保存显示设置</button>
+      <button id="tvr-overlay-save-display" type="button" class="n-btn-primary" :disabled="!state.dirty.displayInputs" @click="saveDisplayInputs">保存显示设置</button>
     </div>
     <div v-if="state.dirty.displayInputs" class="n-dirty-hint">显示页输入框已修改，点击“保存显示设置”后生效</div>
   </div>
 
-  <div class="n-page" :class="{ active: state.page === 'connection' }" id="nodemc-overlay-page-connection">
+  <div class="n-page" :class="{ active: state.page === 'connection' }" id="tvr-overlay-page-connection">
     <div class="n-nav-row">
       <div>
         <div class="n-subtitle" style="margin: 0">连接设置</div>
         <div class="n-section-copy">这组配置会影响连接状态，保存后自动重连</div>
       </div>
-      <button id="nodemc-overlay-back-main-from-connection" type="button" class="n-link-btn" @click="setPage('main')">返回概览</button>
+      <button id="tvr-overlay-back-main-from-connection" type="button" class="n-link-btn" @click="setPage('main')">返回概览</button>
     </div>
     <div class="n-card">
       <div class="n-row full-width">
         <label>连接配置</label>
-        <select :value="state.activeProfileId" @change="onProfileSelected" id="nodemc-overlay-profile">
+        <select :value="state.activeProfileId" @change="onProfileSelected" id="tvr-overlay-profile">
           <option value="">— 选择配置 —</option>
           <option v-for="profile in state.profiles" :key="profile.id" :value="profile.id">{{ profile.name }}</option>
         </select>
         <div class="n-btns" style="margin-top: 4px;">
-          <button id="nodemc-overlay-profile-save-new" type="button" class="n-btn-ghost" @click="saveProfileAsNew">存为新配置</button>
-          <button id="nodemc-overlay-profile-delete" type="button" class="n-btn-danger" :disabled="!state.activeProfileId" @click="deleteActiveProfile">删除当前配置</button>
+          <button id="tvr-overlay-profile-save-new" type="button" class="n-btn-ghost" @click="saveProfileAsNew">存为新配置</button>
+          <button id="tvr-overlay-profile-delete" type="button" class="n-btn-danger" :disabled="!state.activeProfileId" @click="deleteActiveProfile">删除当前配置</button>
         </div>
       </div>
       <div class="n-row full-width">
-        <label>服务器 URL</label>
-        <input v-model="state.form.SERVER_URL" @input="markConnectionDirty" id="nodemc-overlay-server-url" type="text" placeholder="wss://host/web-map/ws 或 https://host:8766/web-map/wt" />
-        <div v-if="serverUrlInvalid" class="n-section-copy" style="margin: 0; color: #b91c1c;">无法识别的地址：需要 ws://、wss:// 或 https:// 前缀</div>
+        <label for="tvr-overlay-server-url">服务器 URL</label>
+        <input v-model="state.form.SERVER_URL" @input="markConnectionDirty" id="tvr-overlay-server-url" type="text" placeholder="https://host:8766 或 wss://host" />
+        <div v-if="serverUrlInvalid" class="n-section-copy" style="margin: 0; color: #b91c1c;">地址无效，请填写域名或 HTTPS、WS、WSS 地址</div>
         <div v-else-if="connectionTransportLabel" class="n-section-copy" style="margin: 0;">连接方式：{{ connectionTransportLabel }}（由 URL 前缀决定）</div>
         <div v-if="activeProfileDivergence" class="n-section-copy" style="margin: 0; color: #b45309;">当前参数与配置「{{ activeProfileDivergence }}」不一致；应用连接设置不会回写该配置</div>
       </div>
       <div class="n-row">
         <label>房间号 Room Code</label>
-        <input v-model="state.form.ROOM_CODE" @input="markConnectionDirty" id="nodemc-overlay-room-code" type="text" placeholder="default" />
+        <input v-model="state.form.ROOM_CODE" @input="markConnectionDirty" id="tvr-overlay-room-code" type="text" placeholder="default" />
       </div>
       <div class="n-row">
         <label>重连间隔(ms)</label>
-        <input v-model="state.form.RECONNECT_INTERVAL_MS" @input="markConnectionDirty" id="nodemc-overlay-reconnect" type="number" min="200" max="60000" step="100" />
+        <input v-model="state.form.RECONNECT_INTERVAL_MS" @input="markConnectionDirty" id="tvr-overlay-reconnect" type="number" min="200" max="60000" step="100" />
       </div>
       <div class="n-row">
         <label>默认查看维度</label>
-        <input v-model="state.form.TARGET_DIMENSION" @input="markConnectionDirty" id="nodemc-overlay-dim" type="text" placeholder="minecraft:overworld" />
+        <input v-model="state.form.TARGET_DIMENSION" @input="markConnectionDirty" id="tvr-overlay-dim" type="text" placeholder="minecraft:overworld" />
       </div>
     </div>
     <div class="n-btns">
-      <button id="nodemc-overlay-save-connection" type="button" class="n-btn-primary" :disabled="!state.dirty.connection || serverUrlInvalid" @click="saveConnectionSettings">应用连接设置</button>
-      <button id="nodemc-overlay-refresh-connection" type="button" class="n-btn-ghost" @click="actions.onRefresh">立即重连</button>
+      <button id="tvr-overlay-save-connection" type="button" class="n-btn-primary" :disabled="!state.dirty.connection || serverUrlInvalid" @click="saveConnectionSettings">应用连接设置</button>
+      <button id="tvr-overlay-refresh-connection" type="button" class="n-btn-ghost" @click="actions.onRefresh">立即重连</button>
     </div>
     <div v-if="state.dirty.connection" class="n-dirty-hint">连接输入项已修改，点击“应用连接设置”后保存并重连</div>
   </div>
 
-  <div class="n-page" :class="{ active: state.page === 'advanced' }" id="nodemc-overlay-page-advanced">
+  <div class="n-page" :class="{ active: state.page === 'advanced' }" id="tvr-overlay-page-advanced">
     <div class="n-nav-row">
       <div>
         <div class="n-subtitle" style="margin: 0">高级设置</div>
         <div class="n-section-copy">这部分偏向行为控制和高级显示逻辑</div>
       </div>
-      <button id="nodemc-overlay-back-main" type="button" class="n-link-btn" @click="setPage('main')">返回概览</button>
+      <button id="tvr-overlay-back-main" type="button" class="n-link-btn" @click="setPage('main')">返回概览</button>
     </div>
     <div class="n-card">
-      <label class="n-check"><input v-model="state.form.ENABLE_TACTICAL_MAP_MARKING" @change="triggerAutoApply" id="nodemc-overlay-enable-tactical-marking" type="checkbox" />启用战术地图标记（右键空白处选择类型后落点，右键已有 waypoint 删除）</label>
-      <label class="n-check"><input v-model="state.form.ENABLE_FREE_WHEEL_ZOOM" @change="triggerAutoApply" id="nodemc-overlay-enable-free-wheel-zoom" type="checkbox" />启用扩展滚轮缩放（允许超出原网页缩放上下限）</label>
+      <label class="n-check"><input v-model="state.form.ENABLE_TACTICAL_MAP_MARKING" @change="triggerAutoApply" id="tvr-overlay-enable-tactical-marking" type="checkbox" />启用战术地图标记（右键空白处选择类型后落点，右键已有 waypoint 删除）</label>
+      <label class="n-check"><input v-model="state.form.ENABLE_FREE_WHEEL_ZOOM" @change="triggerAutoApply" id="tvr-overlay-enable-free-wheel-zoom" type="checkbox" />启用扩展滚轮缩放（允许超出原网页缩放上下限）</label>
       <div class="n-row full-width">
         <label>战术标记默认有效期（秒，右键时可改为 long 长期）</label>
-        <input v-model="state.form.TACTICAL_MARK_DEFAULT_TTL_SECONDS" @change="triggerAutoApply" id="nodemc-overlay-tactical-ttl" type="number" min="10" max="86400" step="10" />
+        <input v-model="state.form.TACTICAL_MARK_DEFAULT_TTL_SECONDS" @change="triggerAutoApply" id="tvr-overlay-tactical-ttl" type="number" min="10" max="86400" step="10" />
       </div>
-      <label class="n-check"><input v-model="state.form.BLOCK_MAP_HOVER_POPUP" @change="triggerAutoApply" id="nodemc-overlay-block-map-hover-popup" type="checkbox" />屏蔽原网页地图鼠标悬浮弹窗</label>
-      <label class="n-check"><input v-model="state.form.DEBUG" @change="triggerAutoApply" id="nodemc-overlay-debug" type="checkbox" />调试日志</label>
-      <label class="n-check"><input v-model="state.form.DEBUG_PANEL_ENABLED" @change="triggerAutoApply" id="nodemc-overlay-debug-panel-enabled" type="checkbox" />启用接收链路调试面板</label>
-      <label class="n-check"><input v-model="state.sameServerFilterEnabled" @change="onServerFilterChange" id="nodemc-overlay-server-filter" type="checkbox" />同服隔离广播（服务端）</label>
+      <label class="n-check"><input v-model="state.form.BLOCK_MAP_HOVER_POPUP" @change="triggerAutoApply" id="tvr-overlay-block-map-hover-popup" type="checkbox" />屏蔽原网页地图鼠标悬浮弹窗</label>
+      <label class="n-check"><input v-model="state.form.DEBUG" @change="triggerAutoApply" id="tvr-overlay-debug" type="checkbox" />调试日志</label>
+      <label class="n-check"><input v-model="state.form.DEBUG_PANEL_ENABLED" @change="triggerAutoApply" id="tvr-overlay-debug-panel-enabled" type="checkbox" />启用接收链路调试面板</label>
+      <label class="n-check"><input v-model="state.sameServerFilterEnabled" @change="onServerFilterChange" id="tvr-overlay-server-filter" type="checkbox" />同服隔离广播（服务端）</label>
     </div>
 
     <div v-if="state.form.DEBUG_PANEL_ENABLED" class="n-card">
@@ -1294,12 +1292,12 @@ function formatDimensionBucket(item: {
     </div>
   </div>
 
-  <div class="n-page" :class="{ active: state.page === 'help' }" id="nodemc-overlay-page-help">
+  <div class="n-page" :class="{ active: state.page === 'help' }" id="tvr-overlay-page-help">
     <div class="n-nav-row">
       <div>
         <div class="n-subtitle" style="margin: 0">使用帮助</div>
       </div>
-      <button id="nodemc-overlay-back-main-from-help" type="button" class="n-link-btn" @click="setPage('main')">返回概览</button>
+      <button id="tvr-overlay-back-main-from-help" type="button" class="n-link-btn" @click="setPage('main')">返回概览</button>
     </div>
     <div class="n-card">
       <div class="n-help-content full-width">

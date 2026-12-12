@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sanitizeConfig } from '../utils/overlayUtils';
 import { createSettingsUi } from './settingsUi';
 
@@ -7,10 +7,24 @@ function createUi() {
   return createSettingsUi(new Proxy({}, { get: () => () => {} }) as any);
 }
 
+it('keeps the player list available for offline search with no live rows', async () => {
+  vi.stubGlobal('document', { getElementById: () => null });
+  try {
+    const ui = createUi();
+    ui.setPanelVisible(true);
+    ui.setPlayerListVisible(true);
+    ui.refreshMapPlayerList([]);
+    await Promise.resolve();
+    expect(ui.isPlayerListVisible()).toBe(true);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 const PROFILE = {
   id: 'p1',
   name: '主服',
-  url: 'https://example.test/web-map/wt',
+  url: 'https://example.test/',
   roomCode: 'room-1',
   reconnectIntervalMs: 1000,
   targetDimension: 'minecraft:overworld',
@@ -37,14 +51,14 @@ describe('server profile form round-trip', () => {
   it('syncConnectionFormFromConfig rewrites connection fields but keeps other page inputs', () => {
     const ui = createUi();
     const configA = sanitizeConfig({
-      SERVER_URL: 'wss://a.test/web-map/ws',
+      SERVER_URL: 'wss://a.test/',
       SERVER_PROFILES: [PROFILE],
       ACTIVE_SERVER_PROFILE_ID: 'p1',
       SHOW_CAPTURE_INFO: true,
     });
     const configB = sanitizeConfig({
-      SERVER_URL: 'wss://b.test/web-map/ws',
-      SERVER_PROFILES: [{ ...PROFILE, id: 'p2', url: 'wss://b.test/web-map/ws' }],
+      SERVER_URL: 'wss://b.test/',
+      SERVER_PROFILES: [{ ...PROFILE, id: 'p2', url: 'wss://b.test/' }],
       ACTIVE_SERVER_PROFILE_ID: 'p2',
       SHOW_CAPTURE_INFO: false,
     });
@@ -54,7 +68,7 @@ describe('server profile form round-trip', () => {
 
     const next = sanitizeConfig(ui.readFormCandidate(configB));
     // 连接页四项已被同步为 configB
-    expect(next.SERVER_URL).toBe('wss://b.test/web-map/ws');
+    expect(next.SERVER_URL).toBe('wss://b.test/');
     expect(next.ACTIVE_SERVER_PROFILE_ID).toBe('p2');
     // 显示页输入仍停留在 fillFormFromConfig(configA) 时的值,未被连带覆写
     expect(next.SHOW_CAPTURE_INFO).toBe(true);

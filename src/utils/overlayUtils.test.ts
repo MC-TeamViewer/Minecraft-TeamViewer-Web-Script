@@ -43,27 +43,33 @@ describe('player display setting migration', () => {
 });
 
 describe('normalizeServerUrl', () => {
-  it('keeps ws/wss and upgrades remote ws to wss', () => {
+  it('preserves legacy WS paths and upgrades remote ws to wss', () => {
     expect(normalizeServerUrl('ws://127.0.0.1:8765/web-map/ws')).toBe('ws://127.0.0.1:8765/web-map/ws');
     expect(normalizeServerUrl('ws://example.test/web-map/ws')).toBe('wss://example.test/web-map/ws');
     expect(normalizeServerUrl('wss://example.test:8443/web-map/ws')).toBe('wss://example.test:8443/web-map/ws');
   });
 
-  it('upgrades http to https for WebTransport and keeps https', () => {
+  it('preserves legacy WebTransport paths when upgrading http to https', () => {
     expect(normalizeServerUrl('http://example.test:8766/web-map/wt')).toBe('https://example.test:8766/web-map/wt');
     expect(normalizeServerUrl('https://example.test:8766/web-map/wt')).toBe('https://example.test:8766/web-map/wt');
   });
 
-  it('treats bare hosts as https and appends default paths per scheme', () => {
-    expect(normalizeServerUrl('team-view-relay.example.test')).toBe('https://team-view-relay.example.test/web-map/wt');
-    expect(normalizeServerUrl('example.test:8765')).toBe('https://example.test:8765/web-map/wt');
-    expect(normalizeServerUrl('ws://127.0.0.1:8765')).toBe('ws://127.0.0.1:8765/web-map/ws');
+  it('uses the root endpoint for both transports and keeps explicit paths and queries', () => {
+    expect(normalizeServerUrl('relay.test')).toBe('https://relay.test/');
+    expect(normalizeServerUrl('relay.test:8766?suite=plain')).toBe('https://relay.test:8766/?suite=plain');
+    expect(normalizeServerUrl('ws://127.0.0.1:8765')).toBe('ws://127.0.0.1:8765/');
+    expect(normalizeServerUrl('ws://[::1]:8765')).toBe('ws://[::1]:8765/');
+    expect(normalizeServerUrl('wss://relay.test/')).toBe('wss://relay.test/');
+    expect(normalizeServerUrl('ws://host/p?q=%2F')).toBe('wss://host/p?q=%2F');
   });
 
   it('returns empty for blank or unsupported input', () => {
     expect(normalizeServerUrl('')).toBe('');
     expect(normalizeServerUrl('   ')).toBe('');
     expect(normalizeServerUrl('ftp://example.test/x')).toBe('');
+    expect(normalizeServerUrl('https://user@host')).toBe('');
+    expect(normalizeServerUrl('https://host#fragment')).toBe('');
+    expect(normalizeServerUrl('https://host:0')).toBe('');
     expect(normalizeServerUrl('not a url :://')).toBe('');
   });
 });
@@ -178,7 +184,7 @@ describe('sanitizeConfig server profiles', () => {
     expect(next.SERVER_PROFILES[0]).toMatchObject({
       id: 'p1',
       name: '主服',
-      url: 'https://team-view-relay.example.test/web-map/wt',
+      url: 'https://team-view-relay.example.test/',
       roomCode: 'room-1',
       reconnectIntervalMs: 999,
       targetDimension: 'minecraft:overworld',

@@ -27,7 +27,7 @@ export function createServerProfileId() {
 }
 
 export const DEFAULT_CONFIG = {
-  SERVER_URL: 'ws://127.0.0.1:8765/web-map/ws',
+  SERVER_URL: 'ws://127.0.0.1:8765/',
   SERVER_PROFILES: [] as ServerProfile[],
   ACTIVE_SERVER_PROFILE_ID: '',
   ROOM_CODE: 'default',

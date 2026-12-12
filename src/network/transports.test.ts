@@ -201,7 +201,7 @@ describe('Web map transports', () => {
   it('offers teamviewrelay subprotocols and keeps un-negotiated WebSocket messages framing-free', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const { log, events: socketEvents } = events();
-    const transport = createWebSocketTransport('wss://example.test/web-map/ws', socketEvents);
+    const transport = createWebSocketTransport('wss://example.test/', socketEvents);
     expect(transport.socket?.offeredProtocols).toEqual([SUBPROTOCOL_ZSTD, SUBPROTOCOL_PLAIN]);
     transport.socket?.onopen?.();
     const payload = text('hello');
@@ -216,7 +216,7 @@ describe('Web map transports', () => {
   it('decompresses negotiated zstd WebSocket stream messages in order', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const { log, events: socketEvents } = events();
-    const transport = createWebSocketTransport('wss://example.test/web-map/ws', socketEvents);
+    const transport = createWebSocketTransport('wss://example.test/', socketEvents);
     transport.socket!.protocol = SUBPROTOCOL_ZSTD;
     transport.socket?.onopen?.();
     // 三段 flush 块 = 三条 binary 消息;后两段依赖首段建立的压缩上下文
@@ -231,7 +231,7 @@ describe('Web map transports', () => {
   it('decodes zstd WebSocket messages split at arbitrary byte boundaries', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const { log, events: socketEvents } = events();
-    const transport = createWebSocketTransport('wss://example.test/web-map/ws', socketEvents);
+    const transport = createWebSocketTransport('wss://example.test/', socketEvents);
     transport.socket!.protocol = SUBPROTOCOL_ZSTD;
     transport.socket?.onopen?.();
     const whole = BIG_CHUNK;
@@ -245,7 +245,7 @@ describe('Web map transports', () => {
   it('closes the socket when a negotiated zstd WebSocket message fails to decode', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const { log, events: socketEvents } = events();
-    const transport = createWebSocketTransport('wss://example.test/web-map/ws', socketEvents);
+    const transport = createWebSocketTransport('wss://example.test/', socketEvents);
     transport.socket!.protocol = SUBPROTOCOL_ZSTD;
     transport.socket?.onopen?.();
     // fzstd 凑不足 18 字节前只缓冲不报错,垃圾需给足长度才触发解析失败
@@ -258,7 +258,7 @@ describe('Web map transports', () => {
   it('passes plain-echo WebSocket messages through without decompression', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const { log, events: socketEvents } = events();
-    const transport = createWebSocketTransport('wss://example.test/web-map/ws', socketEvents);
+    const transport = createWebSocketTransport('wss://example.test/', socketEvents);
     transport.socket!.protocol = SUBPROTOCOL_PLAIN;
     transport.socket?.onopen?.();
     // plain 套下 zstd 压缩块不该出现;原样透传字节本身
@@ -271,7 +271,7 @@ describe('Web map transports', () => {
     vi.stubGlobal('WebTransport', undefined);
     expect(supportsWebTransport()).toBe(false);
     const { events: socketEvents } = events();
-    const transport = createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    const transport = createWebTransportAdapter('https://example.test/', socketEvents);
     await flushAsync();
     expect(transport.state).toBe('closed');
     expect(transport.send(new Uint8Array([1]))).toBe(false);
@@ -283,14 +283,14 @@ describe('Web map transports', () => {
     vi.stubGlobal('window', { WebTransport: FakeWebTransport });
     const { log, events: socketEvents } = events();
     socketEvents.onUnreliableMessage = (data) => log.push(`unreliable:${decode(data)}`);
-    const transport = createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    const transport = createWebTransportAdapter('https://example.test/', socketEvents);
     // 装配按 URL 声明的套:Chromium 不暴露 WT-Protocol 回执(session.protocol
     // 恒空串),即便 Fake 模拟浏览器也保持空,适配器仍须按快照装 zstd 解码器
     await flushAsync();
     expect(transport.state).toBe('open');
     expect(FakeWebTransport.instances[0].protocol).toBe('');
     expect(FakeWebTransport.instances[0].url).toBe(
-      'https://example.test/web-map/wt?suite=zstd',
+      'https://example.test/?suite=zstd',
     );
     expect(FakeWebTransport.instances[0].offeredProtocols).toEqual([
       SUBPROTOCOL_ZSTD,
@@ -322,7 +322,7 @@ describe('Web map transports', () => {
     const log: string[] = [];
     // plain 装配仅经 URL 显式声明触发(手输调试/降级);URL 已带 suite= 时
     // 适配器原样尊重、不重复拼接
-    const transport = createWebTransportAdapter('https://example.test/web-map/wt?suite=plain', {
+    const transport = createWebTransportAdapter('https://example.test/?suite=plain', {
       onOpen: () => log.push('open'),
       onMessage: (data) => log.push(`reliable:${decode(data)}`),
       onError: (message) => log.push(`error:${message}`),
@@ -331,7 +331,7 @@ describe('Web map transports', () => {
     });
     await flushAsync();
     expect(transport.state).toBe('open');
-    expect(FakeWebTransport.instances[0].url).toBe('https://example.test/web-map/wt?suite=plain');
+    expect(FakeWebTransport.instances[0].url).toBe('https://example.test/?suite=plain');
 
     // datagram 自带报文边界(alpha.5 起):裸 envelope,无任何长度前缀
     const controller = FakeWebTransport.datagramControllers[0];
@@ -353,7 +353,7 @@ describe('Web map transports', () => {
     vi.stubGlobal('window', { WebTransport: FakeWebTransport });
     const { log, events: socketEvents } = events();
     // plain 套:帧载荷即 envelope 本体,FrameDecoder 直通(无 zstd 解码层)
-    const transport = createWebTransportAdapter('https://example.test/web-map/wt?suite=plain', socketEvents);
+    const transport = createWebTransportAdapter('https://example.test/?suite=plain', socketEvents);
     await flushAsync();
     expect(transport.state).toBe('open');
 
@@ -373,7 +373,7 @@ describe('Web map transports', () => {
     vi.stubGlobal('WebTransport', FakeWebTransport);
     vi.stubGlobal('window', { WebTransport: FakeWebTransport });
     const { log, events: socketEvents } = events();
-    const transport = createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    const transport = createWebTransportAdapter('https://example.test/', socketEvents);
     await flushAsync();
 
     const controller = FakeWebTransport.instances[0].stateStreamController;
@@ -391,7 +391,7 @@ describe('Web map transports', () => {
     vi.stubGlobal('WebTransport', FakeWebTransport);
     vi.stubGlobal('window', { WebTransport: FakeWebTransport });
     const { events: socketEvents } = events();
-    const transport = createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    const transport = createWebTransportAdapter('https://example.test/', socketEvents);
     await flushAsync();
     expect(transport.state).toBe('open');
 
@@ -404,7 +404,7 @@ describe('Web map transports', () => {
     vi.stubGlobal('WebTransport', FakeWebTransport);
     vi.stubGlobal('window', { WebTransport: FakeWebTransport });
     const { events: socketEvents } = events();
-    const transport = createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    const transport = createWebTransportAdapter('https://example.test/', socketEvents);
     await flushAsync();
     expect(transport.state).toBe('open');
     // 未订阅不可靠回调时不启动 datagram 读循环
@@ -468,15 +468,15 @@ describe('zstd-dict subprotocol (door-control stream + dict datagrams)', () => {
     expect(suiteQueryValue(SUBPROTOCOL_ZSTD)).toBe('zstd');
     expect(suiteQueryValue(SUBPROTOCOL_PLAIN)).toBe('plain');
     // URL 拼接:无 query 用 ?,已有 query 用 &;显式套与默认快照
-    expect(withSuiteQuery('https://example.test/web-map/wt', SUBPROTOCOL_PLAIN)).toBe(
-      'https://example.test/web-map/wt?suite=plain',
+    expect(withSuiteQuery('https://example.test/', SUBPROTOCOL_PLAIN)).toBe(
+      'https://example.test/?suite=plain',
     );
     expect(withSuiteQuery('https://example.test/wt?room=x', SUBPROTOCOL_ZSTD_DICT)).toBe(
       'https://example.test/wt?room=x&suite=zstd-dict',
     );
     // 默认取建连瞬间候选首选项(wasm 未就绪 → zstd)
-    expect(withSuiteQuery('https://example.test/web-map/wt')).toBe(
-      'https://example.test/web-map/wt?suite=zstd',
+    expect(withSuiteQuery('https://example.test/')).toBe(
+      'https://example.test/?suite=zstd',
     );
     // URL 已显式带 suite:原样尊重,不重复拼接
     expect(withSuiteQuery('https://example.test/wt?suite=plain', SUBPROTOCOL_ZSTD)).toBe(
@@ -506,14 +506,14 @@ describe('zstd-dict subprotocol (door-control stream + dict datagrams)', () => {
 
     // WS 候选恒为基线列表:无 datagram 通道,字典套无意义
     const { events: socketEvents } = events();
-    createWebSocketTransport('wss://example.test/web-map/ws', socketEvents);
+    createWebSocketTransport('wss://example.test/', socketEvents);
     expect(FakeWebSocket.instances[0].offeredProtocols).toEqual([
       SUBPROTOCOL_ZSTD,
       SUBPROTOCOL_PLAIN,
     ]);
 
     // WT 候选含字典套,且字典在最前(偏好序)
-    createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    createWebTransportAdapter('https://example.test/', socketEvents);
     expect(FakeWebTransport.instances[0].offeredProtocols).toEqual([
       SUBPROTOCOL_ZSTD_DICT,
       SUBPROTOCOL_ZSTD,
@@ -527,7 +527,7 @@ describe('zstd-dict subprotocol (door-control stream + dict datagrams)', () => {
     stubWasmZstd(() => text('dict-decoded'));
     const { log, events: socketEvents } = events();
     socketEvents.onUnreliableMessage = (data) => log.push(`unreliable:${decode(data)}`);
-    const transport = createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    const transport = createWebTransportAdapter('https://example.test/', socketEvents);
     await flushAsync();
     expect(transport.state).toBe('open');
 
@@ -562,7 +562,7 @@ describe('zstd-dict subprotocol (door-control stream + dict datagrams)', () => {
     stubWasmZstd(() => null);
     const { log, events: socketEvents } = events();
     socketEvents.onUnreliableMessage = (data) => log.push(`unreliable:${decode(data)}`);
-    const transport = createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    const transport = createWebTransportAdapter('https://example.test/', socketEvents);
     await flushAsync();
 
     // 字典已装并激活,但其解码恒失败(模拟轮换竞态下用错字典)
@@ -586,7 +586,7 @@ describe('zstd-dict subprotocol (door-control stream + dict datagrams)', () => {
     stubWasmZstd(() => text('dict-decoded'));
     const { log, events: socketEvents } = events();
     socketEvents.onUnreliableMessage = (data) => log.push(`unreliable:${decode(data)}`);
-    const transport = createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    const transport = createWebTransportAdapter('https://example.test/', socketEvents);
     await flushAsync();
 
     // 超防御上限(16 KiB)的字典:拒绝安装、不回 ready,会话不动
@@ -607,7 +607,7 @@ describe('zstd-dict subprotocol (door-control stream + dict datagrams)', () => {
     vi.stubGlobal('window', { WebTransport: FakeWebTransport });
     stubWasmZstd(() => null);
     const { events: socketEvents } = events();
-    const transport = createWebTransportAdapter('https://example.test/web-map/wt', socketEvents);
+    const transport = createWebTransportAdapter('https://example.test/', socketEvents);
     await flushAsync();
 
     // 门控流损坏:字典丢失只影响压缩率,浏览器端降级不断连

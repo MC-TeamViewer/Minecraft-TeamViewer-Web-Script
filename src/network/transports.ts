@@ -544,7 +544,8 @@ export function createWebTransportAdapter(url: string, events: WebMapTransportEv
       closeSession(1006, 'setup_failed');
     }
   }).catch((error: unknown) => {
-    fail(error instanceof Error ? error.message : 'webtransport connect failed');
+    const detail = error instanceof Error ? `: ${error.message}` : '';
+    fail(`WebTransport 建连失败，请检查 UDP 端口、服务支持及路径${detail}`);
     closeSession(1006, 'connect_failed');
   });
 

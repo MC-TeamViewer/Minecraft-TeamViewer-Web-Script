@@ -92,7 +92,7 @@ export function buildLastSeenMarkerContent(options: {
     return { html: '', tooltip, tooltipEnabled };
   }
 
-  const anchorClass = `nodemc-player-anchor nodemc-last-seen-anchor${tooltipEnabled ? ' is-tooltip-enabled' : ''}`;
+  const anchorClass = `tvr-player-anchor tvr-last-seen-anchor${tooltipEnabled ? ' is-tooltip-enabled' : ''}`;
   const textAlign = showIcon ? 'with-icon' : 'left-anchor';
   const textOffset = showIcon ? 14 : 0;
 
@@ -291,10 +291,10 @@ export function createMapProjection(deps: MapProjectionDeps) {
   }
 
   function attachMapReadyReplay(map: any) {
-    if (!map || typeof map.whenReady !== 'function' || map.__nodemcSnapshotReplayHooked) {
+    if (!map || typeof map.whenReady !== 'function' || map.__tvrSnapshotReplayHooked) {
       return;
     }
-    map.__nodemcSnapshotReplayHooked = true;
+    map.__tvrSnapshotReplayHooked = true;
     try {
       map.whenReady(() => {
         scheduleSnapshotReplay();
@@ -334,10 +334,10 @@ export function createMapProjection(deps: MapProjectionDeps) {
   }
 
   function attachMapInteractionReplay(map: any) {
-    if (!map || typeof map.on !== 'function' || map.__nodemcInteractionReplayHooked) {
+    if (!map || typeof map.on !== 'function' || map.__tvrInteractionReplayHooked) {
       return;
     }
-    map.__nodemcInteractionReplayHooked = true;
+    map.__tvrInteractionReplayHooked = true;
 
     const pauseReplay = () => {
       mapInteractionPaused = true;
@@ -384,9 +384,9 @@ export function createMapProjection(deps: MapProjectionDeps) {
     names: Set<string>;
   };
 
-  const MAP_HOVER_BLOCK_CLASS = 'nodemc-map-hover-popup-blocked';
+  const MAP_HOVER_BLOCK_CLASS = 'tvr-map-hover-popup-blocked';
   const MAP_HOVER_BLOCK_STYLE = `
-.${MAP_HOVER_BLOCK_CLASS} .leaflet-tooltip:not(.nodemc-offline-player-tooltip),
+.${MAP_HOVER_BLOCK_CLASS} .leaflet-tooltip:not(.tvr-offline-player-tooltip),
 .${MAP_HOVER_BLOCK_CLASS} .leaflet-popup-pane,
 .${MAP_HOVER_BLOCK_CLASS} .leaflet-popup {
   display: none !important;
@@ -416,15 +416,15 @@ export function createMapProjection(deps: MapProjectionDeps) {
 
   function getNativeZoomState(map: any) {
     if (!map) return null;
-    if (!map.__nodemcNativeZoomState) {
-      map.__nodemcNativeZoomState = {
+    if (!map.__tvrNativeZoomState) {
+      map.__tvrNativeZoomState = {
         minZoom: Number.isFinite(map?.options?.minZoom) ? Number(map.options.minZoom) : null,
         maxZoom: Number.isFinite(map?.options?.maxZoom) ? Number(map.options.maxZoom) : null,
         zoomSnap: Number.isFinite(map?.options?.zoomSnap) ? Number(map.options.zoomSnap) : 1,
         scrollWheelZoom: map?.options?.scrollWheelZoom === undefined ? true : map.options.scrollWheelZoom,
       };
     }
-    return map.__nodemcNativeZoomState;
+    return map.__tvrNativeZoomState;
   }
 
   function normalizeWheelDelta(event: WheelEvent) {
@@ -452,7 +452,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
 
   function applyMapZoomBounds(map: any, minZoom: number | null, maxZoom: number | null) {
     if (!map) return;
-    map.__nodemcApplyingFreeWheelBounds = true;
+    map.__tvrApplyingFreeWheelBounds = true;
     try {
       if (Number.isFinite(minZoom) && typeof map.setMinZoom === 'function') {
         map.setMinZoom(Number(minZoom));
@@ -461,7 +461,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
         map.setMaxZoom(Number(maxZoom));
       }
     } finally {
-      map.__nodemcApplyingFreeWheelBounds = false;
+      map.__tvrApplyingFreeWheelBounds = false;
     }
   }
 
@@ -641,7 +641,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
   function buildTacticalPreviewHtml(label: string, color: string) {
     const safeLabel = escapeHtml(label || '战术标点');
     const safeColor = normalizeColor(color, '#ef4444');
-    return `<div class="nodemc-tactical-anchor is-preview"><span class="n-tactical-icon" style="color:${safeColor};">📍</span><span class="n-tactical-label">预标点 · ${safeLabel}</span></div>`;
+    return `<div class="tvr-tactical-anchor is-preview"><span class="n-tactical-icon" style="color:${safeColor};">📍</span><span class="n-tactical-label">预标点 · ${safeLabel}</span></div>`;
   }
 
   function upsertTacticalPreviewMarker(
@@ -745,7 +745,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     const defaultTtl = getDefaultTacticalTtlSeconds();
 
     const menu = document.createElement('div');
-    menu.className = 'nodemc-tactical-menu';
+    menu.className = 'tvr-tactical-menu';
     menu.innerHTML = `
       <div class="nmc-tactical-title">战术标记</div>
       <label class="nmc-tactical-row">
@@ -905,7 +905,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     closeTacticalMenu();
 
     const menu = document.createElement('div');
-    menu.className = 'nodemc-tactical-menu';
+    menu.className = 'tvr-tactical-menu';
     menu.innerHTML = `
       <div class="nmc-tactical-title">删除战术标点</div>
       <label class="nmc-tactical-row">
@@ -999,11 +999,11 @@ export function createMapProjection(deps: MapProjectionDeps) {
 
   function findWaypointTargetInfo(target: EventTarget | null) {
     if (!(target instanceof Element)) return null;
-    const anchor = target.closest('[data-nodemc-waypoint-id]');
+    const anchor = target.closest('[data-tvr-waypoint-id]');
     if (!(anchor instanceof HTMLElement)) return null;
-    const waypointId = String(anchor.dataset.nodemcWaypointId || '').trim();
+    const waypointId = String(anchor.dataset.tvrWaypointId || '').trim();
     if (!waypointId) return null;
-    const waypointLabel = String(anchor.dataset.nodemcWaypointLabel || '').trim() || null;
+    const waypointLabel = String(anchor.dataset.tvrWaypointLabel || '').trim() || null;
     return { waypointId, waypointLabel };
   }
 
@@ -1096,7 +1096,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
   }
 
   function ensureMapHoverPopupStyles() {
-    const style = document.getElementById('nodemc-map-hover-popup-style') as HTMLStyleElement | null;
+    const style = document.getElementById('tvr-map-hover-popup-style') as HTMLStyleElement | null;
     if (style) {
       if (style.textContent !== MAP_HOVER_BLOCK_STYLE) {
         style.textContent = MAP_HOVER_BLOCK_STYLE;
@@ -1104,7 +1104,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
       return;
     }
     const blockStyle = document.createElement('style');
-    blockStyle.id = 'nodemc-map-hover-popup-style';
+    blockStyle.id = 'tvr-map-hover-popup-style';
     blockStyle.textContent = MAP_HOVER_BLOCK_STYLE;
     document.head.appendChild(blockStyle);
   }
@@ -1140,7 +1140,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     getNativeZoomState(value);
     attachMapReadyReplay(value);
     attachMapInteractionReplay(value);
-    if (!value.__nodemcApplyingFreeWheelBounds) {
+    if (!value.__tvrApplyingFreeWheelBounds) {
       ensureMapZoomController(value);
     }
     if (changed) {
@@ -1151,10 +1151,10 @@ export function createMapProjection(deps: MapProjectionDeps) {
   }
 
   function patchLeaflet(leafletObj: any) {
-    if (!leafletObj || !leafletObj.Map || leafletObj.__nodemcProjectionPatched) {
+    if (!leafletObj || !leafletObj.Map || leafletObj.__tvrProjectionPatched) {
       return;
     }
-    leafletObj.__nodemcProjectionPatched = true;
+    leafletObj.__tvrProjectionPatched = true;
     leafletRef = leafletObj;
 
     const originalInitialize = leafletObj.Map.prototype.initialize;
@@ -1199,7 +1199,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
         captureMap(this);
         const result = originalSetMinZoom.apply(this, args);
         const nativeZoomState = getNativeZoomState(this);
-        if (!this.__nodemcApplyingFreeWheelBounds && nativeZoomState) {
+        if (!this.__tvrApplyingFreeWheelBounds && nativeZoomState) {
           const nextMinZoom = Number(args[0]);
           nativeZoomState.minZoom = Number.isFinite(nextMinZoom) ? nextMinZoom : null;
           ensureMapZoomController(this);
@@ -1214,7 +1214,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
         captureMap(this);
         const result = originalSetMaxZoom.apply(this, args);
         const nativeZoomState = getNativeZoomState(this);
-        if (!this.__nodemcApplyingFreeWheelBounds && nativeZoomState) {
+        if (!this.__tvrApplyingFreeWheelBounds && nativeZoomState) {
           const nextMaxZoom = Number(args[0]);
           nativeZoomState.maxZoom = Number.isFinite(nextMaxZoom) ? nextMaxZoom : null;
           ensureMapZoomController(this);
@@ -1314,12 +1314,12 @@ export function createMapProjection(deps: MapProjectionDeps) {
   }
 
   function ensureOverlayStyles() {
-    if (document.getElementById('nodemc-projection-style')) {
+    if (document.getElementById('tvr-projection-style')) {
       ensureMapHoverPopupStyles();
       return;
     }
     const style = document.createElement('style');
-    style.id = 'nodemc-projection-style';
+    style.id = 'tvr-projection-style';
     style.textContent = deps.overlayStyleText;
     document.head.appendChild(style);
     ensureMapHoverPopupStyles();
@@ -1860,7 +1860,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
       ? `<span class="n-label" data-align="${showIcon ? 'with-icon' : 'left-anchor'}" style="border-color:${color};box-shadow:0 0 0 1px ${color}55 inset;left:${showIcon ? visual.labelOffset : 0}px;font-size:${visual.textSize}px;">${teamHtml}${safeNote ? `<span class="n-note"> · ${safeNote}</span>` : ''}${townHtml}${ridingHtml}${gapAfterMeta}${safeName}</span>`
       : '';
 
-    return `<div class="nodemc-player-anchor">${iconHtml}${textHtml}</div>`;
+    return `<div class="tvr-player-anchor">${iconHtml}${textHtml}</div>`;
   }
 
   function getMarkerZIndexOffset(markerKind: string) {
@@ -1895,7 +1895,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
       ? [`<strong>${escapeHtml(payload.name)}</strong>`, sourceText && `位置来源: ${escapeHtml(sourceText)}`, uuidText].filter(Boolean).join('<br>')
       : '';
     const markerHtml = tooltip
-      ? html.replace('nodemc-player-anchor', 'nodemc-player-anchor is-tooltip-enabled')
+      ? html.replace('tvr-player-anchor', 'tvr-player-anchor is-tooltip-enabled')
       : html;
     const geometryMemo = buildLatLngMemo(latLng);
     const visualMemo = buildMarkerVisualMemo(zIndexOffset, `${markerHtml}|${tooltip}`);
@@ -2007,7 +2007,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
       marker.bindTooltip(tooltip, {
         direction: 'top',
         opacity: 0.95,
-        className: 'nodemc-offline-player-tooltip',
+        className: 'tvr-offline-player-tooltip',
       });
       return;
     }
@@ -2340,7 +2340,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
 
     const safeWaypointId = escapeHtml(String(waypoint && (waypoint.id || waypoint.waypointId) || ''));
     const safeWaypointLabel = escapeHtml(safeName);
-    return `<div class="nodemc-waypoint-anchor" data-nodemc-waypoint-id="${safeWaypointId}" data-nodemc-waypoint-label="${safeWaypointLabel}">${iconHtml}${textHtml}</div>`;
+    return `<div class="tvr-waypoint-anchor" data-tvr-waypoint-id="${safeWaypointId}" data-tvr-waypoint-label="${safeWaypointLabel}">${iconHtml}${textHtml}</div>`;
   }
 
   function upsertWaypoint(map: any, waypointId: string, payload: any) {
@@ -2819,7 +2819,6 @@ export function createMapProjection(deps: MapProjectionDeps) {
       localPlayerMarks: deps.getLocalPlayerMarks(),
     };
     (PAGE as any).__TEAM_VIEW_RELAY_OVERLAY__ = overlayState;
-    (PAGE as any).__NODEMC_PLAYER_OVERLAY__ = overlayState;
   }
 
   function removeMarkerById(markerId: string) {
@@ -3341,7 +3340,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     trackedWaypointPositions.clear();
 
     try {
-      const blockStyle = document.getElementById('nodemc-map-hover-popup-style');
+      const blockStyle = document.getElementById('tvr-map-hover-popup-style');
       if (blockStyle) blockStyle.remove();
     } catch (_) {}
     if (pendingSnapshotReplayTimer !== null) {
