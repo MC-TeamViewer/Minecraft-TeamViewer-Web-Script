@@ -21,6 +21,14 @@ it('keeps the player list available for offline search with no live rows', async
   }
 });
 
+it('accepts server relations by default and preserves an opt-out through the form', () => {
+  const ui = createUi();
+  const legacy = sanitizeConfig({});
+  expect(legacy.ACCEPT_SERVER_RELATIONS).toBe(true);
+  ui.fillFormFromConfig({ ...legacy, ACCEPT_SERVER_RELATIONS: false }, () => '#ffffff');
+  expect(sanitizeConfig(ui.readFormCandidate(legacy)).ACCEPT_SERVER_RELATIONS).toBe(false);
+});
+
 const PROFILE = {
   id: 'p1',
   name: '主服',

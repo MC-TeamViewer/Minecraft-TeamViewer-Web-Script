@@ -322,6 +322,9 @@ export function sanitizeConfig(candidate: Record<string, unknown> | null | undef
   next.BATTLE_CHUNK_DEBUG = candidate.BATTLE_CHUNK_DEBUG === undefined
     ? DEFAULT_CONFIG.BATTLE_CHUNK_DEBUG
     : Boolean(candidate.BATTLE_CHUNK_DEBUG);
+  next.ACCEPT_SERVER_RELATIONS = candidate.ACCEPT_SERVER_RELATIONS === undefined
+    ? DEFAULT_CONFIG.ACCEPT_SERVER_RELATIONS
+    : Boolean(candidate.ACCEPT_SERVER_RELATIONS);
   next.AUTO_TEAM_FROM_NAME = candidate.AUTO_TEAM_FROM_NAME === undefined
     ? DEFAULT_CONFIG.AUTO_TEAM_FROM_NAME
     : Boolean(candidate.AUTO_TEAM_FROM_NAME);

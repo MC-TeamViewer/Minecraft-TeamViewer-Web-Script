@@ -294,6 +294,7 @@ type OverlayFormState = {
   BATTLE_CHUNK_CORE_HIGHLIGHT_COLOR: string;
   BATTLE_CHUNK_SHOW_OUTLINE: boolean;
   BATTLE_CHUNK_DEBUG: boolean;
+  ACCEPT_SERVER_RELATIONS: boolean;
   AUTO_TEAM_FROM_NAME: boolean;
   FRIENDLY_TAGS: string;
   ENEMY_TAGS: string;
@@ -348,6 +349,7 @@ function createDefaultFormState(): OverlayFormState {
     BATTLE_CHUNK_CORE_HIGHLIGHT_COLOR: '#FF4DFF',
     BATTLE_CHUNK_SHOW_OUTLINE: true,
     BATTLE_CHUNK_DEBUG: false,
+    ACCEPT_SERVER_RELATIONS: true,
     AUTO_TEAM_FROM_NAME: true,
     FRIENDLY_TAGS: '',
     ENEMY_TAGS: '',
@@ -936,6 +938,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     state.form.BATTLE_CHUNK_CORE_HIGHLIGHT_COLOR = String(config.BATTLE_CHUNK_CORE_HIGHLIGHT_COLOR ?? '#FF4DFF');
     state.form.BATTLE_CHUNK_SHOW_OUTLINE = Boolean(config.BATTLE_CHUNK_SHOW_OUTLINE);
     state.form.BATTLE_CHUNK_DEBUG = Boolean(config.BATTLE_CHUNK_DEBUG);
+    state.form.ACCEPT_SERVER_RELATIONS = config.ACCEPT_SERVER_RELATIONS !== false;
     state.form.AUTO_TEAM_FROM_NAME = Boolean(config.AUTO_TEAM_FROM_NAME);
     state.form.SHOW_WAYPOINT_ICON = Boolean(config.SHOW_WAYPOINT_ICON);
     state.form.SHOW_WAYPOINT_TEXT = Boolean(config.SHOW_WAYPOINT_TEXT);
@@ -1011,6 +1014,7 @@ export function createSettingsUi(deps: SettingsUiDeps) {
       BATTLE_CHUNK_CORE_HIGHLIGHT_COLOR: state.form.BATTLE_CHUNK_CORE_HIGHLIGHT_COLOR || config.BATTLE_CHUNK_CORE_HIGHLIGHT_COLOR,
       BATTLE_CHUNK_SHOW_OUTLINE: state.form.BATTLE_CHUNK_SHOW_OUTLINE,
       BATTLE_CHUNK_DEBUG: state.form.BATTLE_CHUNK_DEBUG,
+      ACCEPT_SERVER_RELATIONS: state.form.ACCEPT_SERVER_RELATIONS,
       AUTO_TEAM_FROM_NAME: state.form.AUTO_TEAM_FROM_NAME,
       FRIENDLY_TAGS: state.form.FRIENDLY_TAGS,
       ENEMY_TAGS: state.form.ENEMY_TAGS,

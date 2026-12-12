@@ -118,6 +118,7 @@ type OverlayUiState = {
     BATTLE_CHUNK_CORE_HIGHLIGHT_COLOR: string;
     BATTLE_CHUNK_SHOW_OUTLINE: boolean;
     BATTLE_CHUNK_DEBUG: boolean;
+    ACCEPT_SERVER_RELATIONS: boolean;
     AUTO_TEAM_FROM_NAME: boolean;
     FRIENDLY_TAGS: string;
     ENEMY_TAGS: string;
@@ -757,11 +758,14 @@ function formatDimensionBucket(item: {
 
     <div class="n-card">
       <div class="n-subtitle">判定优先级</div>
-      <div class="n-section-copy"><strong>1. 逐玩家标记</strong>（精确覆盖，当前 {{ state.relation.localMarkCount }} 项）</div>
-      <div class="n-section-copy"><strong>2. 位置来源指定</strong>（可信来源的默认敌军标记）</div>
-      <div class="n-section-copy"><strong>3. Mod 自动档案</strong>（成员和城镇精确匹配）</div>
-      <div class="n-section-copy"><strong>4. 手动标签</strong>（模糊包含补充，友方 {{ state.relation.friendlyTagCount }} / 敌方 {{ state.relation.enemyTagCount }} 项）</div>
-      <div class="n-dirty-hint">同一玩家只采用最先命中的关系；逐玩家设置为“中立”也会覆盖自动结果。</div>
+      <div class="n-section-copy full-width"><strong>1. 逐玩家标记</strong>（精确覆盖，当前 {{ state.relation.localMarkCount }} 项）</div>
+      <label class="n-check n-check-inline full-width">
+        <strong>2. 接收服务端下发的敌友标记</strong>
+        <input v-model="state.form.ACCEPT_SERVER_RELATIONS" @change="triggerAutoApply" id="tvr-accept-server-relations" type="checkbox" />
+      </label>
+      <div class="n-section-copy full-width"><strong>3. Mod 自动档案</strong>（成员和城镇精确匹配）</div>
+      <div class="n-section-copy full-width"><strong>4. 手动标签</strong>（模糊包含，友方 {{ state.relation.friendlyTagCount }} / 敌方 {{ state.relation.enemyTagCount }} 项）</div>
+      <div class="n-dirty-hint full-width">按顺序采用首个匹配结果。手动标记为“中立”也会覆盖自动判定。</div>
     </div>
 
     <div class="n-card">

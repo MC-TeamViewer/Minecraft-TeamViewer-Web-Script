@@ -179,7 +179,7 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
       playerName,
     ].filter(Boolean).join(' ');
     const resolved = resolvePersonalRelation({
-      relationOverride,
+      relationOverride: CONFIG.ACCEPT_SERVER_RELATIONS ? relationOverride : undefined,
       player: { playerId, playerName, townCandidates, visibleText },
       localMarks: getLocalPlayerMarks(),
       profile: getRelationProfile(),
@@ -1411,6 +1411,7 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
   function getPlayerDeriveConfigSignature() {
     return [
       normalizeDimension(CONFIG.TARGET_DIMENSION),
+      String(CONFIG.ACCEPT_SERVER_RELATIONS),
       String(Boolean(CONFIG.AUTO_TEAM_FROM_NAME)),
       String(CONFIG.FRIENDLY_TAGS || ''),
       String(CONFIG.ENEMY_TAGS || ''),
