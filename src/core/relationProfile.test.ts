@@ -62,6 +62,28 @@ describe('personal relation precedence', () => {
     expect('buildCommandPlayerMarkClearAll' in networkSchemas).toBe(false);
   });
 
+  it('uses a hostile position only when no player mark is present', () => {
+    const options = {
+      player: { playerId: PLAYER_ID, playerName: 'Alice', townCandidates: [], visibleText: '' },
+      localMarks: {},
+      automaticEnabled: false, profile: null, friendlyTags: [], enemyTags: [],
+    };
+    for (const team of ['friendly', 'neutral', 'enemy']) {
+      const localMarks = sanitizeLocalPlayerMarks({ [PLAYER_ID]: { team, label: 'custom', color: '#112233' } });
+      expect(resolvePersonalRelation({ ...options, localMarks, relationOverride: 3 })).toMatchObject({
+        team, source: 'local_mark', mark: { label: 'custom', color: '#112233' },
+      });
+    }
+    expect(resolvePersonalRelation({ ...options, relationOverride: 3 })).toEqual({
+      team: 'enemy', source: 'position_override', mark: null,
+    });
+    for (const relationOverride of [undefined, null, 99]) {
+      expect(resolvePersonalRelation({ ...options, relationOverride })).toMatchObject({
+        team: 'neutral', source: 'none',
+      });
+    }
+  });
+
   it('uses local mark, Mod profile and manual tags in that order', () => {
     const player = {
       playerId: PLAYER_ID,
@@ -80,6 +102,7 @@ describe('personal relation precedence', () => {
       enemyTags: [],
     };
     expect(resolvePersonalRelation({ ...common, localMarks }).source).toBe('local_mark');
+    expect(resolvePersonalRelation({ ...common, localMarks: {}, relationOverride: 3 }).source).toBe('position_override');
     expect(resolvePersonalRelation({ ...common, localMarks: {} })).toMatchObject({
       team: 'friendly',
       source: 'mod_profile',

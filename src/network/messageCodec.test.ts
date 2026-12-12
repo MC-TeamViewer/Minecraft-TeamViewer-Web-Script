@@ -42,14 +42,14 @@ function encodePatch(patch: Parameters<typeof create<typeof PatchSchema>>[1]) {
   return toBinary(WireEnvelopeSchema, envelope);
 }
 
-describe('0.9.1 protobuf protocol', () => {
-  it('sends protocol 0.9.1 in the real binary web-map handshake', () => {
+describe('0.9.2 protobuf protocol', () => {
+  it('sends protocol 0.9.2 in the real binary web-map handshake', () => {
     const binary = codec.encode(buildWebMapHandshake('test-room'));
     const envelope = fromBinary(WireEnvelopeSchema, new Uint8Array(binary));
 
     expect(envelope.payload.case).toBe('webMapHandshakeRequest');
     if (envelope.payload.case !== 'webMapHandshakeRequest') return;
-    expect(envelope.payload.value.networkProtocolVersion).toBe('0.9.1');
+    expect(envelope.payload.value.networkProtocolVersion).toBe('0.9.2');
     expect(envelope.payload.value.roomCode).toBe('test-room');
     // 默认(WS 路径)不声明 datagram 位置能力
     expect(envelope.payload.value.acceptsUnreliablePositions).toBe(false);
@@ -166,7 +166,7 @@ describe('0.9.1 protobuf protocol', () => {
         upsert: [create(PlayerUpsertSchema, {
           id: 'player-1',
           data: create(PlayerDeltaSchema, { health: 18 }),
-          clearFields: ['playerName'],
+          clearFields: ['playerName', 'relationOverride'],
         })],
       }),
     });
@@ -183,6 +183,7 @@ describe('0.9.1 protobuf protocol', () => {
         z: 3,
         dimension: 'minecraft:overworld',
         playerName: 'OldName',
+        relationOverride: 3,
         health: 20,
       },
     };
@@ -201,6 +202,7 @@ describe('0.9.1 protobuf protocol', () => {
       health: 18,
     });
     expect(merged['player-1']).not.toHaveProperty('playerName');
+    expect(merged['player-1']).not.toHaveProperty('relationOverride');
   });
 
   it('keeps requesting resync for an incomplete upsert without a baseline', () => {

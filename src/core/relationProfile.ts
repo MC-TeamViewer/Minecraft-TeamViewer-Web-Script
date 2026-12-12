@@ -1,3 +1,5 @@
+import { PlayerRelationKind } from '../network/proto/teamviewer/v1/teamviewer_pb';
+
 export const RELATION_PROFILE_KIND = 'team_view_relay_relation_profile';
 export const RELATION_PROFILE_SCHEMA_VERSION = 1;
 export const MAX_RELATION_PROFILE_BYTES = 256 * 1024;
@@ -25,7 +27,7 @@ export type LocalPlayerMark = {
   updatedAt: number;
 };
 
-export type RelationSource = 'local_mark' | 'mod_profile' | 'manual_tag' | 'none';
+export type RelationSource = 'position_override' | 'local_mark' | 'mod_profile' | 'manual_tag' | 'none';
 
 export type RelationResolution = {
   team: 'friendly' | 'neutral' | 'enemy';
@@ -242,6 +244,7 @@ export function extractTownCandidates(...values: unknown[]) {
 }
 
 export function resolvePersonalRelation(options: {
+  relationOverride?: number | null;
   player: RelationPlayerInput;
   localMarks: Record<string, LocalPlayerMark>;
   profile: RelationProfileV1 | null;
@@ -252,6 +255,9 @@ export function resolvePersonalRelation(options: {
   const playerId = normalizePlayerId(options.player.playerId);
   const localMark = playerId ? options.localMarks[playerId] ?? null : null;
   if (localMark) return { team: localMark.team, source: 'local_mark', mark: localMark };
+  if (options.relationOverride === PlayerRelationKind.HOSTILE) {
+    return { team: 'enemy', source: 'position_override', mark: null };
+  }
 
   if (options.automaticEnabled && options.profile) {
     const compiled = compileRelationProfile(options.profile);
@@ -282,6 +288,7 @@ export function resolvePersonalRelation(options: {
 
 export function relationSourceLabel(source: RelationSource) {
   return {
+    position_override: '位置来源指定',
     local_mark: '逐玩家标记',
     mod_profile: 'Mod 自动档案',
     manual_tag: '手动标签',

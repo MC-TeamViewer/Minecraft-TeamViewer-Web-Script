@@ -96,7 +96,7 @@ export function buildLastSeenMarkerContent(options: {
   const textAlign = showIcon ? 'with-icon' : 'left-anchor';
   const textOffset = showIcon ? 14 : 0;
 
-  if (!hasHistoricalTab) {
+  if (!hasHistoricalTab && relation?.source !== 'local_mark' && relation?.source !== 'position_override') {
     return {
       tooltip,
       tooltipEnabled,
@@ -142,7 +142,7 @@ type MapProjectionDeps = {
   config: Record<string, any>;
   overlayStyleText: string;
   getTabPlayerInfo: (playerId: string) => any;
-  resolvePlayerRelation: (playerId: string, playerName: string, tabInfo: any) => any;
+  resolvePlayerRelation: (playerId: string, playerName: string, tabInfo: any, relationOverride?: number | null) => any;
   getConfiguredTeamColor: (team: string) => string;
   getLocalPlayerMarks: () => Record<string, any>;
   getBattleChunkMeta?: (ref: BattleChunkRef) => any;
@@ -2022,6 +2022,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
       data.playerName,
       data.playerUUID,
       data.playerUuidSourceKind,
+      data.relation?.source,
       data.x,
       data.y,
       data.z,
@@ -2193,7 +2194,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     const tabPlayerId = String(data.playerUUID || playerKey);
     const tabInfo = deps.getTabPlayerInfo(tabPlayerId);
     const playerName = String(tabInfo?.name || tabInfo?.autoName || data.playerName || data.playerUUID || playerKey);
-    const relation = tabInfo ? deps.resolvePlayerRelation(tabPlayerId, playerName, tabInfo) : null;
+    const relation = deps.resolvePlayerRelation(tabPlayerId, playerName, tabInfo, data.relationOverride);
     upsertLastSeenMarker(map, playerKey, { ...data, x, y, z, tabInfo, relation });
   }
 
@@ -2652,7 +2653,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
         const health = readNumber(data.health);
         const name = String(data.playerName || data.playerUUID || playerId);
         const tabInfo = deps.getTabPlayerInfo(String(playerId));
-        const effectiveMark = deps.resolvePlayerRelation(String(playerId), name, tabInfo);
+        const effectiveMark = deps.resolvePlayerRelation(String(playerId), name, tabInfo, data.relationOverride);
 
         const townInfo = tabInfo && tabInfo.teamText
           ? {
@@ -2893,7 +2894,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     const health = readNumber(data.health);
     const name = String(data.playerName || data.playerUUID || playerId);
     const tabInfo = deps.getTabPlayerInfo(String(playerId));
-    const effectiveMark = deps.resolvePlayerRelation(String(playerId), name, tabInfo);
+    const effectiveMark = deps.resolvePlayerRelation(String(playerId), name, tabInfo, data.relationOverride);
 
     const townInfo = tabInfo && tabInfo.teamText
       ? {

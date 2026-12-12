@@ -162,7 +162,7 @@ import { createSettingsUi } from './ui/settingsUi';
     return cachedRelationProfile;
   }
 
-  function resolveWebPlayerRelation(playerId: string, fallbackName: string, tabInfo: TabPlayerInfo | null) {
+  function resolveWebPlayerRelation(playerId: string, fallbackName: string, tabInfo: TabPlayerInfo | null, relationOverride?: number | null) {
     ensureParsedAutoTeamTags();
     const directTeamId = normalizeRelationText(tabInfo?.scoreboardTeamId || '');
     const townCandidates = extractTownCandidates(
@@ -185,6 +185,7 @@ import { createSettingsUi } from './ui/settingsUi';
       playerName,
     ].filter(Boolean).join(' ');
     const resolved = resolvePersonalRelation({
+      relationOverride,
       player: { playerId, playerName, townCandidates, visibleText },
       localMarks: getLocalPlayerMarks(),
       profile: getRelationProfile(),
@@ -222,7 +223,7 @@ import { createSettingsUi } from './ui/settingsUi';
       const tabInfo = getTabPlayerInfo(selectedId);
       const data = getSnapshotPlayerData(selectedId);
       const playerName = getCanonicalPlayerName(selectedId, tabInfo, data);
-      const resolved = resolveWebPlayerRelation(selectedId, playerName, tabInfo);
+      const resolved = resolveWebPlayerRelation(selectedId, playerName, tabInfo, data?.relationOverride);
       const teamLabel = resolved.team === 'friendly' ? '友军' : resolved.team === 'enemy' ? '敌军' : '中立';
       selectedResult = `${teamLabel} · ${resolved.sourceLabel}`;
     }
@@ -792,7 +793,7 @@ import { createSettingsUi } from './ui/settingsUi';
 
     const tabInfo = getTabPlayerInfo(normalizedId);
     const playerName = getCanonicalPlayerName(normalizedId, tabInfo, data);
-    const effectiveMark = resolveWebPlayerRelation(normalizedId, playerName, tabInfo);
+    const effectiveMark = resolveWebPlayerRelation(normalizedId, playerName, tabInfo, data.relationOverride);
     const team = normalizeTeam(effectiveMark?.team || 'neutral');
     const teamLabelMap: Record<string, string> = {
       friendly: '友军',

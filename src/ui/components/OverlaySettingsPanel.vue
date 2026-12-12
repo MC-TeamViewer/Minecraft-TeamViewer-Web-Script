@@ -760,8 +760,9 @@ function formatDimensionBucket(item: {
     <div class="n-card">
       <div class="n-subtitle">判定优先级</div>
       <div class="n-section-copy"><strong>1. 逐玩家标记</strong>（精确覆盖，当前 {{ state.relation.localMarkCount }} 项）</div>
-      <div class="n-section-copy"><strong>2. Mod 自动档案</strong>（成员和城镇精确匹配）</div>
-      <div class="n-section-copy"><strong>3. 手动标签</strong>（模糊包含补充，友方 {{ state.relation.friendlyTagCount }} / 敌方 {{ state.relation.enemyTagCount }} 项）</div>
+      <div class="n-section-copy"><strong>2. 位置来源指定</strong>（可信来源的默认敌军标记）</div>
+      <div class="n-section-copy"><strong>3. Mod 自动档案</strong>（成员和城镇精确匹配）</div>
+      <div class="n-section-copy"><strong>4. 手动标签</strong>（模糊包含补充，友方 {{ state.relation.friendlyTagCount }} / 敌方 {{ state.relation.enemyTagCount }} 项）</div>
       <div class="n-dirty-hint">同一玩家只采用最先命中的关系；逐玩家设置为“中立”也会覆盖自动结果。</div>
     </div>
 

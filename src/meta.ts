@@ -25,7 +25,7 @@ export const USERSCRIPT_META = {
 };
 
 export const PROTOCOL_META = {
-  adminNetworkProtocolVersion: '0.9.1',
+  adminNetworkProtocolVersion: '0.9.2',
   adminMinCompatibleNetworkProtocolVersion: '0.6.1',
 };
 

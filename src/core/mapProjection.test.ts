@@ -51,6 +51,23 @@ function buildContent(overrides: Record<string, unknown> = {}) {
 }
 
 describe('last seen marker presentation', () => {
+  it('shows manual color and note even without a historical Tab entry', () => {
+    const marker = buildContent({
+      tabInfo: null,
+      relation: { team: 'friendly', source: 'local_mark', color: '#112233', label: '同盟' },
+    });
+    expect(marker.html).toContain('background:#112233');
+    expect(marker.html).toContain('[友军]');
+    expect(marker.html).toContain('同盟');
+  });
+
+  it('shows the source enemy color without a historical Tab entry', () => {
+    const marker = buildContent({ tabInfo: null, relation: { team: 'enemy', source: 'position_override' } });
+    expect(marker.html).toContain('background:#dc2626');
+    expect(marker.html).toContain('[敌军]');
+    expect(marker.tooltip).not.toContain('历史 Tab 城镇');
+  });
+
   it('uses historical Tab town and relation color in a fully translucent offline marker', () => {
     const marker = buildContent();
 
