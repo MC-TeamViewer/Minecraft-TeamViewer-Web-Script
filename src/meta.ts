@@ -15,7 +15,9 @@ export const USERSCRIPT_META = {
     'https://map.simmc.cn/*',
     'http://map.simmc.cn/*',
     'https://map1.nodemc.cc/*',
-    'http://map1.nodemc.cc/*'
+    'http://map1.nodemc.cc/*',
+    'https://texture.simpfun.cn/*',
+    'http://texture.simpfun.cn/*',
   ] as const,
   'run-at': 'document-start' as const,
   'inject-into': 'page' as const,

@@ -48,6 +48,12 @@
 - `http://map.nodemc.cc/*`
 - `https://map.fltown.cn/*`
 - `http://map.fltown.cn/*`
+- `https://map.simmc.cn/*`
+- `http://map.simmc.cn/*`
+- `https://map1.nodemc.cc/*`
+- `http://map1.nodemc.cc/*`
+- `https://texture.simpfun.cn/*`
+- `http://texture.simpfun.cn/*`
 
 安装方式有两种。
 
