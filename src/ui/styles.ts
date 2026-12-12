@@ -313,6 +313,7 @@ export const UI_STYLE_TEXT = `
     margin-bottom: 5px;
   }
   #nodemc-overlay-panel .n-hero-title {
+    min-width: 4em;
     font-size: 20px;
     font-weight: 800;
     color: #0f172a;
@@ -322,6 +323,10 @@ export const UI_STYLE_TEXT = `
   #nodemc-overlay-panel .n-hero-text {
     color: #334155;
     line-height: 1.45;
+    height: 1.45em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   #nodemc-overlay-panel .n-status-pill,
   #nodemc-overlay-panel .n-inline-pill {

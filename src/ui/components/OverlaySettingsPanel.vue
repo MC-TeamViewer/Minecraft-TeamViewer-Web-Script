@@ -532,7 +532,7 @@ function formatDimensionBucket(item: {
         </button>
       </div>
     </div>
-    <div v-if="state.statusText" class="n-hero-text">{{ state.statusText }}</div>
+    <div class="n-hero-text" :title="state.statusText">{{ state.statusText }}</div>
   </div>
 
   <div class="n-primary-tabs">
