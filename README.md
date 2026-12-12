@@ -176,9 +176,11 @@ mkdir -p /tmp/buf/bin && GOBIN=/tmp/buf/bin go install github.com/bufbuild/buf/c
 
 当前版本基线：
 
-- userscript：`0.4.20`
-- 协议版本：`0.7.1`
+- userscript：`0.5.0-alpha.9`
+- 协议版本：`0.9.1`
 - 最低兼容协议版本：`0.6.1`
+
+后端提供 UUID 来源时，在线和离线玩家的地图提示会显示该来源。PRTS 推导的 UUID 标记为「离线名称推导（未核实）」，与位置来源分开显示。旧版数据不显示这一行。
 
 共享 ProtoBuf 协议源位于：
 

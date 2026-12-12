@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildLastSeenMarkerContent, formatPlayerPositionSource } from './mapProjection';
+import { buildLastSeenMarkerContent, formatPlayerPositionSource, formatPlayerUuidSource } from './mapProjection';
+
+it('labels derived UUIDs without adding a label for legacy records', () => {
+  expect(formatPlayerUuidSource(6)).toContain('离线名称推导');
+  expect(formatPlayerUuidSource()).toBe('');
+});
 
 const playerId = '123e4567-e89b-42d3-a456-426614174000';
 

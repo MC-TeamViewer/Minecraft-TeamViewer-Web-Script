@@ -49,6 +49,13 @@ export function formatPlayerPositionSource(data: Record<string, any>) {
   return sourceName ? `${kindLabel} · ${sourceName}` : kindLabel;
 }
 
+const uuidSources = ['', '游戏内档案', '外部来源', '在线 Tab', '历史 Tab', '玩家目录', '离线名称推导（未核实）'];
+
+export function formatPlayerUuidSource(kind?: number) {
+  const source = uuidSources[kind ?? 0];
+  return source ? `UUID 来源: ${source}` : '';
+}
+
 export function buildLastSeenMarkerContent(options: {
   playerId: string;
   data: Record<string, any>;
@@ -71,6 +78,7 @@ export function buildLastSeenMarkerContent(options: {
   const tooltipEnabled = Boolean(config.SHOW_OFFLINE_PLAYER_TOOLTIP);
   const tooltip = [
     `<strong>${name}</strong>`,
+    formatPlayerUuidSource(data.playerUuidSourceKind),
     `最后在线: ${escapeHtml(lastSeenLocal)}`,
     `坐标采样: ${escapeHtml(sampledLocal)}`,
     `检测下线: ${escapeHtml(offlineLocal)}`,
@@ -78,7 +86,7 @@ export function buildLastSeenMarkerContent(options: {
       ? [`历史 Tab 城镇: ${escapeHtml(townText || '未解析')}`]
       : []),
     `坐标: ${Math.round(data.x)}, ${Math.round(data.y)}, ${Math.round(data.z)}`,
-  ].join('<br>');
+  ].filter(Boolean).join('<br>');
 
   if (!showIcon && !showText) {
     return { html: '', tooltip, tooltipEnabled };
@@ -1882,8 +1890,9 @@ export function createMapProjection(deps: MapProjectionDeps) {
       Boolean(payload.isRiding)
     );
     const sourceText = markerKind === 'player' ? formatPlayerPositionSource(payload) : '';
-    const tooltip = sourceText
-      ? `<strong>${escapeHtml(payload.name)}</strong><br>位置来源: ${escapeHtml(sourceText)}`
+    const uuidText = formatPlayerUuidSource(payload.playerUuidSourceKind);
+    const tooltip = sourceText || uuidText
+      ? [`<strong>${escapeHtml(payload.name)}</strong>`, sourceText && `位置来源: ${escapeHtml(sourceText)}`, uuidText].filter(Boolean).join('<br>')
       : '';
     const markerHtml = tooltip
       ? html.replace('nodemc-player-anchor', 'nodemc-player-anchor is-tooltip-enabled')
@@ -2012,6 +2021,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     const contentKey = String(JSON.stringify([
       data.playerName,
       data.playerUUID,
+      data.playerUuidSourceKind,
       data.x,
       data.y,
       data.z,
@@ -2658,6 +2668,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
         upsertMarker(map, String(playerId), {
           x, z, health, name, mark: effectiveMark, townInfo, isReporter, isRiding,
           positionSourceKind: data.positionSourceKind,
+          playerUuidSourceKind: data.playerUuidSourceKind,
           positionSourceId: data.positionSourceId,
           positionSourceDisplayName: data.positionSourceDisplayName,
         });
@@ -2896,6 +2907,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     upsertMarker(map, String(playerId), {
       x, z, health, name, mark: effectiveMark, townInfo, isReporter, isRiding,
       positionSourceKind: data.positionSourceKind,
+      playerUuidSourceKind: data.playerUuidSourceKind,
       positionSourceId: data.positionSourceId,
       positionSourceDisplayName: data.positionSourceDisplayName,
     });
