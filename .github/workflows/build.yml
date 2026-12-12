@@ -10,6 +10,7 @@ on:
       - "Taskfile.yml"
       - "package.json"
       - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - "buf.gen.yaml"
       - "scripts/**"
       - "src/**"
@@ -22,6 +23,7 @@ on:
       - "Taskfile.yml"
       - "package.json"
       - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
       - "buf.gen.yaml"
       - "scripts/**"
       - "src/**"
@@ -62,12 +64,13 @@ jobs:
 
       # 2. 设置环境
       - name: Set up Buf
-        uses: bufbuild/buf-setup-action@v1
+        uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+          version: '1.50.0'
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
+        uses: pnpm/action-setup@v6
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

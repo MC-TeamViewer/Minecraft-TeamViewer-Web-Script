@@ -101,10 +101,9 @@ pnpm build
 
 - 脚本连接需后端 `1.2.0-alpha.5` 及以上（可靠流 varint 分帧、datagram 无前缀裸载荷的
   门约定），与更早的 alpha 后端不互通。
-- WS 与 WebTransport 均按偏好序提供 `teamviewrelay.zstd.v1` / `teamviewrelay.plain.v1`
-  压缩套候选，服务端在握手时择一确认，零额外往返；确认 zstd 后下行（服务端→脚本）
-  快照/补丁/位置流走连续 zstd 压缩（fzstd 顺序解码），上行恒为 plain。脚本不提供
-  `zstd-dict` 套，字典压缩的 datagram 不会到达浏览器。未确认任何套时按 plain 行为。
+- WS 使用子协议协商；WebTransport 使用 URL 参数 `?suite=plain|zstd|zstd-dict`，保留显式指定的值。
+  自动选择时，字典解码器已就绪则优先 `zstd-dict`，否则优先 `zstd`。协商不增加往返。
+- 压缩只用于下行。可靠流连续解压，WebTransport 位置 datagram 逐包解压，字典就绪并确认后才使用字典。
 
 ### 配置面板说明
 
@@ -166,19 +165,22 @@ pnpm proto:generate
 
 构建前置依赖：
 
-- `buf` CLI 用于从 `third_party/TeamViewRelay-Protocol` 生成 TypeScript 协议代码
-- 如果本机没有 `buf`，可执行：
+- CI 使用 Node.js 22。pnpm 版本由 `package.json` 的 `packageManager` 指定（当前 `12.3.4`），
+  `pnpm/action-setup` 直接读取该字段，不再单独指定版本。
+- `pnpm dev` 和 `pnpm build` 会调用 Buf 从锁定的协议子模块生成 TypeScript 代码。
+  CI 使用 `bufbuild/buf-action` 的 `setup_only` 模式，固定 Buf `1.50.0`，直接下载对应平台的二进制文件，
+  无需查询 GitHub Release API。只安装工具，不向 Buf Schema Registry 发布协议。
+- 本地可将 `buf` 加入 `PATH`，或通过 `BUF_BIN` 指定可执行文件，例如：
 
 ```bash
-mkdir -p /tmp/buf/bin && GOBIN=/tmp/buf/bin go install github.com/bufbuild/buf/cmd/buf@v1.46.0
+GOBIN="$HOME/.local/bin" go install github.com/bufbuild/buf/cmd/buf@v1.50.0
+export BUF_BIN="$HOME/.local/bin/buf"
 ```
-
-- 脚本会优先使用 `/tmp/buf/bin/buf`，也可以自行设置 `BUF_BIN=/your/path/to/buf`
 
 关键目录：
 
 - `src/index.ts`：脚本主入口
-- `src/network/`：WebSocket 与协议编解码
+- `src/network/`：WebSocket、WebTransport 与协议编解码
 - `src/ui/`：设置面板与页面交互
 - `src/meta.ts`：userscript 与协议元信息
 - `src/constants.ts`：默认配置与运行时常量
@@ -196,6 +198,7 @@ mkdir -p /tmp/buf/bin && GOBIN=/tmp/buf/bin go install github.com/bufbuild/buf/c
 共享 ProtoBuf 协议源位于：
 
 - `third_party/TeamViewRelay-Protocol/proto/teamviewer/v1/teamviewer.proto`
+- `third_party/TeamViewRelay-Protocol/proto/teamviewer/door/v1/door.proto`
 
 本地 TS 协议代码生成命令：
 
@@ -213,7 +216,7 @@ pnpm proto:generate
 
 ```bash
 git -C third_party/TeamViewRelay-Protocol fetch --tags
-git -C third_party/TeamViewRelay-Protocol checkout dfad7c22c106fcc0e689044ee93d5a6ce3821302
+git -C third_party/TeamViewRelay-Protocol checkout proto/v0.9.2-alpha.1
 git add third_party/TeamViewRelay-Protocol
 pnpm proto:generate
 pnpm build
