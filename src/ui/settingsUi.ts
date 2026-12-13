@@ -1,6 +1,8 @@
 import { App, createApp, nextTick, reactive } from 'vue';
 import OverlaySettingsPanel from './components/OverlaySettingsPanel.vue';
 import type { ServerProfile } from '../constants';
+import type { LabelRule, LabelSamples } from '../core/serverLabel';
+import type { RelationEditor } from '../core/relationRules';
 
 type UiPage = 'main' | 'advanced' | 'display' | 'mark' | 'connection' | 'help';
 
@@ -24,10 +26,12 @@ export type MapPlayerListItem = {
 };
 
 type SettingsUiDeps = {
+  readLabelSamples: (includePositions?: boolean) => LabelSamples;
+  relationEditor: RelationEditor;
+  applyLabelRule: (scope: string, rule: LabelRule) => boolean;
   page: Window;
   uiStyleText: string;
   onAutoApply: () => void;
-  onSave: () => void;
   onSaveAdvanced: () => void;
   onSaveDisplay: () => void;
   onExportConfig: () => void;
@@ -296,8 +300,6 @@ type OverlayFormState = {
   BATTLE_CHUNK_DEBUG: boolean;
   ACCEPT_SERVER_RELATIONS: boolean;
   AUTO_TEAM_FROM_NAME: boolean;
-  FRIENDLY_TAGS: string;
-  ENEMY_TAGS: string;
   TEAM_COLOR_FRIENDLY: string;
   TEAM_COLOR_NEUTRAL: string;
   TEAM_COLOR_ENEMY: string;
@@ -351,8 +353,6 @@ function createDefaultFormState(): OverlayFormState {
     BATTLE_CHUNK_DEBUG: false,
     ACCEPT_SERVER_RELATIONS: true,
     AUTO_TEAM_FROM_NAME: true,
-    FRIENDLY_TAGS: '',
-    ENEMY_TAGS: '',
     TEAM_COLOR_FRIENDLY: '#3b82f6',
     TEAM_COLOR_NEUTRAL: '#94a3b8',
     TEAM_COLOR_ENEMY: '#ef4444',
@@ -397,7 +397,6 @@ export function createSettingsUi(deps: SettingsUiDeps) {
       serverProtocolVersion: '-',
     } as OverviewState,
     dirty: {
-      mainText: false,
       connection: false,
       displayInputs: false,
     },
@@ -420,8 +419,8 @@ export function createSettingsUi(deps: SettingsUiDeps) {
         collectedAtUtcMs: number;
       },
       localMarkCount: 0,
-      friendlyTagCount: 0,
-      enemyTagCount: 0,
+      ruleCount: 0,
+      ruleCounts: [0, 0, 0],
       selectedResult: '',
       importVisible: false,
       importFallback: false,
@@ -564,9 +563,11 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     vueApp = createApp(OverlaySettingsPanel, {
       state,
       actions: {
+        readLabelSamples: deps.readLabelSamples,
+        relationEditor: deps.relationEditor,
+        applyLabelRule: deps.applyLabelRule,
         onClosePanel: () => setPanelVisible(false),
         onAutoApply: deps.onAutoApply,
-        onSave: deps.onSave,
         onSaveAdvanced: deps.onSaveAdvanced,
         onSaveDisplay: deps.onSaveDisplay,
         onExportConfig: deps.onExportConfig,
@@ -942,14 +943,11 @@ export function createSettingsUi(deps: SettingsUiDeps) {
     state.form.AUTO_TEAM_FROM_NAME = Boolean(config.AUTO_TEAM_FROM_NAME);
     state.form.SHOW_WAYPOINT_ICON = Boolean(config.SHOW_WAYPOINT_ICON);
     state.form.SHOW_WAYPOINT_TEXT = Boolean(config.SHOW_WAYPOINT_TEXT);
-    state.form.FRIENDLY_TAGS = String(config.FRIENDLY_TAGS ?? '');
-    state.form.ENEMY_TAGS = String(config.ENEMY_TAGS ?? '');
     state.form.TEAM_COLOR_FRIENDLY = String(getConfiguredTeamColor('friendly'));
     state.form.TEAM_COLOR_NEUTRAL = String(getConfiguredTeamColor('neutral'));
     state.form.TEAM_COLOR_ENEMY = String(getConfiguredTeamColor('enemy'));
     state.form.DEBUG = Boolean(config.DEBUG);
     state.form.DEBUG_PANEL_ENABLED = Boolean(config.DEBUG_PANEL_ENABLED);
-    state.dirty.mainText = false;
     state.dirty.connection = false;
     state.dirty.displayInputs = false;
 
@@ -1016,8 +1014,6 @@ export function createSettingsUi(deps: SettingsUiDeps) {
       BATTLE_CHUNK_DEBUG: state.form.BATTLE_CHUNK_DEBUG,
       ACCEPT_SERVER_RELATIONS: state.form.ACCEPT_SERVER_RELATIONS,
       AUTO_TEAM_FROM_NAME: state.form.AUTO_TEAM_FROM_NAME,
-      FRIENDLY_TAGS: state.form.FRIENDLY_TAGS,
-      ENEMY_TAGS: state.form.ENEMY_TAGS,
       TEAM_COLOR_FRIENDLY: state.form.TEAM_COLOR_FRIENDLY,
       TEAM_COLOR_NEUTRAL: state.form.TEAM_COLOR_NEUTRAL,
       TEAM_COLOR_ENEMY: state.form.TEAM_COLOR_ENEMY,

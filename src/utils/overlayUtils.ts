@@ -12,6 +12,8 @@ import {
   sanitizeLocalPlayerMarks,
   sanitizeRelationProfile,
 } from '../core/relationProfile';
+import { sanitizeLabelRules } from '../core/serverLabel';
+import { sanitizeRelationRules } from '../core/relationRules';
 
 export function isLocalWebSocketHost(hostname: unknown) {
   // URL.hostname 对 IPv6 字面量返回带方括号的 '[::1]'
@@ -158,6 +160,7 @@ export function sanitizeConfig(candidate: Record<string, unknown> | null | undef
       : legacyServerUrl(candidate);
   next.SERVER_URL = serverUrlCandidate ? (normalizeServerUrl(serverUrlCandidate) || DEFAULT_CONFIG.SERVER_URL) : DEFAULT_CONFIG.SERVER_URL;
   next.SERVER_PROFILES = sanitizeServerProfiles(candidate.SERVER_PROFILES);
+  next.SERVER_LABEL_RULES = sanitizeLabelRules(candidate.SERVER_LABEL_RULES);
   const activeProfileId = String(candidate.ACTIVE_SERVER_PROFILE_ID ?? '').trim();
   next.ACTIVE_SERVER_PROFILE_ID = next.SERVER_PROFILES.some((profile) => profile.id === activeProfileId)
     ? activeProfileId
@@ -328,12 +331,7 @@ export function sanitizeConfig(candidate: Record<string, unknown> | null | undef
   next.AUTO_TEAM_FROM_NAME = candidate.AUTO_TEAM_FROM_NAME === undefined
     ? DEFAULT_CONFIG.AUTO_TEAM_FROM_NAME
     : Boolean(candidate.AUTO_TEAM_FROM_NAME);
-  if (typeof candidate.FRIENDLY_TAGS === 'string') {
-    next.FRIENDLY_TAGS = candidate.FRIENDLY_TAGS.trim();
-  }
-  if (typeof candidate.ENEMY_TAGS === 'string') {
-    next.ENEMY_TAGS = candidate.ENEMY_TAGS.trim();
-  }
+  next.RELATION_RULES = sanitizeRelationRules(candidate);
   next.RELATION_PROFILE = sanitizeRelationProfile(candidate.RELATION_PROFILE) as any;
   next.LOCAL_PLAYER_MARKS = sanitizeLocalPlayerMarks(candidate.LOCAL_PLAYER_MARKS) as any;
   next.TEAM_COLOR_FRIENDLY = normalizeColor(candidate.TEAM_COLOR_FRIENDLY, DEFAULT_CONFIG.TEAM_COLOR_FRIENDLY);

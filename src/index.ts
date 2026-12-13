@@ -32,11 +32,12 @@ import {
   selectTabPlayerLabel,
   type TabPlayerInfo,
 } from './core/tabPlayerLabel';
+import { compileLabelRule, defaultLabelRule, labelScope, type LabelRule, type LabelSamples } from './core/serverLabel';
+import { compileRelationRules, type RelationEditor } from './core/relationRules';
 import {
   extractTownCandidates,
   normalizePlayerId,
   normalizeRelationText,
-  parseManualRelationTags,
   parseRelationProfileText,
   relationSourceLabel,
   resolvePersonalRelation,
@@ -85,9 +86,8 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
   let visibleMapPlayerCount = 0;
   let playerSelectorDirty = true;
   let mapPlayerListDirty = true;
-  let cachedFriendlyTags: string[] = [];
-  let cachedEnemyTags: string[] = [];
-  let cachedAutoTeamTagsKey = '';
+  let activeRules = compileRelationRules(CONFIG.RELATION_RULES);
+  let ruleSignature = '[]';
   let cachedRawRelationProfile: unknown = Symbol('uninitialized_relation_profile');
   let cachedRelationProfile: ReturnType<typeof sanitizeRelationProfile> = null;
 
@@ -104,6 +104,7 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
   };
 
   const tabPlayerIndexById = new Map<string, TabPlayerInfo>();
+  let labelResolver = compileLabelRule(defaultLabelRule);
   const tabOnlinePlayerIds = new Set<string>();
   const historicalTabPlayerInfoById = new Map<string, TabPlayerInfo>();
   const liveTabCandidatesBySourceId = new Map<string, Map<string, ReturnType<typeof createTabPlayerLabelCandidate>>>();
@@ -118,28 +119,12 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
 
   let wsClient: ReturnType<typeof createWebMapWsClient> | null = null;
 
-  function getAutoTeamTagsCacheKey() {
-    return [
-      String(Boolean(CONFIG.AUTO_TEAM_FROM_NAME)),
-      String(CONFIG.FRIENDLY_TAGS || ''),
-      String(CONFIG.ENEMY_TAGS || ''),
-    ].join('\n');
-  }
-
-  function invalidateAutoTeamTagCache() {
-    cachedAutoTeamTagsKey = '';
-    cachedFriendlyTags = [];
-    cachedEnemyTags = [];
-  }
-
-  function ensureParsedAutoTeamTags() {
-    const nextKey = getAutoTeamTagsCacheKey();
-    if (nextKey === cachedAutoTeamTagsKey) {
-      return;
+  function refreshRules() {
+    const signature = JSON.stringify(CONFIG.RELATION_RULES);
+    if (signature !== ruleSignature) {
+      activeRules = compileRelationRules(CONFIG.RELATION_RULES);
+      ruleSignature = signature;
     }
-    cachedAutoTeamTagsKey = nextKey;
-    cachedFriendlyTags = parseManualRelationTags(CONFIG.FRIENDLY_TAGS);
-    cachedEnemyTags = parseManualRelationTags(CONFIG.ENEMY_TAGS);
   }
 
   function getLocalPlayerMarks() {
@@ -156,36 +141,24 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
     return cachedRelationProfile;
   }
 
-  function resolveWebPlayerRelation(playerId: string, fallbackName: string, tabInfo: TabPlayerInfo | null, relationOverride?: number | null) {
-    ensureParsedAutoTeamTags();
+  function resolveWebPlayerRelation(playerId: string, fallbackName: string, tabInfo: TabPlayerInfo | null, relationOverride?: number | null, rules = activeRules) {
     const directTeamId = normalizeRelationText(tabInfo?.scoreboardTeamId || '');
     const townCandidates = extractTownCandidates(
       tabInfo?.teamText,
       tabInfo?.displayNameRaw,
-      tabInfo?.prefixedName,
       tabInfo?.scoreboardPrefix,
       tabInfo?.scoreboardSuffix,
       tabInfo?.scoreboardTeamId,
     );
     if (directTeamId) townCandidates.push(directTeamId);
-    const playerName = String(tabInfo?.name || tabInfo?.autoName || fallbackName || '').trim();
-    const visibleText = [
-      tabInfo?.displayNameRaw,
-      tabInfo?.prefixedName,
-      tabInfo?.scoreboardPrefix,
-      tabInfo?.scoreboardSuffix,
-      tabInfo?.scoreboardTeamId,
-      tabInfo?.teamText,
-      playerName,
-    ].filter(Boolean).join(' ');
+    const playerName = String(tabInfo?.name || fallbackName || '').trim();
     const resolved = resolvePersonalRelation({
       relationOverride: CONFIG.ACCEPT_SERVER_RELATIONS ? relationOverride : undefined,
-      player: { playerId, playerName, townCandidates, visibleText },
+      player: { playerId, playerName, townCandidates, tabInfo },
       localMarks: getLocalPlayerMarks(),
       profile: getRelationProfile(),
       automaticEnabled: Boolean(CONFIG.AUTO_TEAM_FROM_NAME),
-      friendlyTags: cachedFriendlyTags,
-      enemyTags: cachedEnemyTags,
+      rules,
     });
     const team = normalizeTeam(resolved.team);
     return {
@@ -193,7 +166,7 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
       color: normalizeColor(resolved.mark?.color, getConfiguredTeamColor(team, CONFIG)),
       label: resolved.mark?.label || '',
       source: resolved.source,
-      sourceLabel: relationSourceLabel(resolved.source),
+      sourceLabel: resolved.ruleNumber ? `规则 ${resolved.ruleNumber}` : relationSourceLabel(resolved.source),
     };
   }
 
@@ -216,16 +189,15 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
     if (selectedId) {
       const tabInfo = getTabPlayerInfo(selectedId);
       const data = getSnapshotPlayerData(selectedId);
-      const playerName = getCanonicalPlayerName(selectedId, tabInfo, data);
-      const resolved = resolveWebPlayerRelation(selectedId, playerName, tabInfo, data?.relationOverride);
+      const resolved = resolveWebPlayerRelation(selectedId, data?.playerName, tabInfo, data?.relationOverride);
       const teamLabel = resolved.team === 'friendly' ? '友军' : resolved.team === 'enemy' ? '敌军' : '中立';
       selectedResult = `${teamLabel} · ${resolved.sourceLabel}`;
     }
     settingsUi.updateRelationState({
       profile: relationProfileSummary(profile),
       localMarkCount: Object.keys(getLocalPlayerMarks()).length,
-      friendlyTagCount: parseManualRelationTags(CONFIG.FRIENDLY_TAGS).length,
-      enemyTagCount: parseManualRelationTags(CONFIG.ENEMY_TAGS).length,
+      ruleCount: CONFIG.RELATION_RULES.length,
+      ruleCounts: ['friendly', 'enemy', 'neutral'].map(team => CONFIG.RELATION_RULES.filter(r => r.team === team && r.enabled).length),
       selectedResult,
     });
   }
@@ -235,8 +207,7 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
     if (!selectedId) return;
     const tabInfo = getTabPlayerInfo(selectedId);
     const data = getSnapshotPlayerData(selectedId);
-    const playerName = getCanonicalPlayerName(selectedId, tabInfo, data);
-    settingsUi.setMarkForm(resolveWebPlayerRelation(selectedId, playerName, tabInfo));
+    settingsUi.setMarkForm(resolveWebPlayerRelation(selectedId, data?.playerName, tabInfo, data?.relationOverride));
   }
 
   function previewRelationImportText(text: string) {
@@ -295,11 +266,11 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
     settingsUi.setAutoRecognitionEnabled(true);
     saveConfigToStorage();
     cancelRelationImport();
-    refreshPersonalRelations('状态: 已替换 Mod 自动档案，逐玩家标记和手动标签保持不变');
+    refreshPersonalRelations('状态: 已替换 Mod 自动档案，逐玩家标记和自定义规则保持不变');
   }
 
   function clearRelationProfile() {
-    if (!PAGE.confirm('确定清除当前 Mod 自动关系档案吗？逐玩家标记和手动标签会保留。')) return;
+    if (!PAGE.confirm('确定清除当前 Mod 自动关系档案吗？逐玩家标记和自定义规则会保留。')) return;
     CONFIG.RELATION_PROFILE = null;
     saveConfigToStorage();
     refreshPersonalRelations('状态: 已清除 Mod 自动档案');
@@ -340,10 +311,11 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
     if (!left || !right) return left === right;
     return left.name === right.name
       && left.teamText === right.teamText
+      && left.serverLabel === right.serverLabel
+      && left.scoreboardColor === right.scoreboardColor
       && left.teamColor === right.teamColor
       && left.autoName === right.autoName
       && left.displayNameRaw === right.displayNameRaw
-      && left.prefixedName === right.prefixedName
       && left.scoreboardTeamId === right.scoreboardTeamId
       && left.scoreboardPrefix === right.scoreboardPrefix
       && left.scoreboardSuffix === right.scoreboardSuffix;
@@ -353,7 +325,8 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
     const previous = tabPlayerIndexById.get(playerId) || null;
     const candidates = Array.from(liveTabCandidatesByPlayerId.get(playerId)?.values() || []);
     const live = selectTabPlayerLabel(candidates);
-    const next = live || historicalTabPlayerInfoById.get(playerId) || null;
+    const raw = live || historicalTabPlayerInfoById.get(playerId);
+    const next = raw ? { ...raw, serverLabel: labelResolver.resolve(raw).text } : null;
     if (live) tabOnlinePlayerIds.add(playerId);
     else tabOnlinePlayerIds.delete(playerId);
     if (next) tabPlayerIndexById.set(playerId, next);
@@ -475,6 +448,61 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
 
   function getTabPlayerInfo(playerId: string) {
     return tabPlayerIndexById.get(getTabPlayerIndexKey(playerId)) || null;
+  }
+
+  function readLabelSamples(includePositions = false): LabelSamples {
+    const scope = labelScope(CONFIG);
+    const rows: LabelSamples['rows'] = Array.from(tabPlayerIndexById, ([id, info]) => ({ id, info, live: tabOnlinePlayerIds.has(id) }));
+    if (includePositions) {
+      const byId = new Map(rows.map(row => [row.id, row]));
+      // Live positions take precedence over last-seen records, just like the map.
+      for (const players of [latestSnapshot?.lastSeenPlayers, latestSnapshot?.players]) {
+        for (const [key, node] of Object.entries(players || {})) {
+          const data = getPlayerDataNode(node);
+          if (!data) continue;
+          const id = getTabPlayerIndexKey(data.playerUUID || key);
+          let row = byId.get(id);
+          if (!row) {
+            const info = createTabPlayerInfoFromNode({ uuid: id });
+            if (!info) continue;
+            row = { id, info, live: false, noTab: true };
+            rows.push(row);
+            byId.set(id, row);
+          }
+          row.relationOverride = data.relationOverride;
+          if (!tabPlayerIndexById.get(id)?.name) row.info = { ...row.info, name: data.playerName || '' };
+        }
+      }
+    }
+    return {
+      scope, room: CONFIG.ROOM_CODE, rule: CONFIG.SERVER_LABEL_RULES[scope] || defaultLabelRule,
+      rows,
+    };
+  }
+
+  const relationEditor: RelationEditor = {
+    read: () => CONFIG.RELATION_RULES.map(rule => ({ ...rule })),
+    preview: (row, rules) => resolveWebPlayerRelation(row.id, row.info.name, row.noTab ? null : row.info, row.relationOverride, rules),
+    apply: rules => {
+      CONFIG.RELATION_RULES = rules.map(rule => ({ ...rule }));
+      saveConfigToStorage();
+      refreshPersonalRelations('状态: 已保存本站敌友识别规则');
+    },
+  };
+
+  function refreshLabels() {
+    labelResolver = compileLabelRule(CONFIG.SERVER_LABEL_RULES[labelScope(CONFIG)] || defaultLabelRule);
+    for (const info of tabPlayerIndexById.values()) info.serverLabel = labelResolver.resolve(info).text;
+  }
+
+  function applyLabelRule(scope: string, rule: LabelRule) {
+    if (scope !== labelScope(CONFIG)) return false;
+    CONFIG.SERVER_LABEL_RULES = { ...CONFIG.SERVER_LABEL_RULES, [scope]: { ...rule } };
+    saveConfigToStorage();
+    rebuildDerivedPlayersForCurrentState();
+    mapProjection.applyLatestSnapshotIfPossible(latestSnapshot);
+    flushVisiblePlayerUi({ forceSelector: true, forceMapPlayerList: true });
+    return true;
   }
 
   function getTabPlayerName(playerId: string) {
@@ -765,7 +793,7 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
     }
 
     const playerName = getCanonicalPlayerName(normalizedId, tabInfo, playerData);
-    const displayLabel = composeDisplayLabel(tabInfo?.teamText || '', playerName);
+    const displayLabel = composeDisplayLabel(tabInfo?.serverLabel || '', playerName);
     return {
       playerId: normalizedId,
       playerName,
@@ -789,7 +817,7 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
 
     const tabInfo = getTabPlayerInfo(normalizedId);
     const playerName = getCanonicalPlayerName(normalizedId, tabInfo, data);
-    const effectiveMark = resolveWebPlayerRelation(normalizedId, playerName, tabInfo, data.relationOverride);
+    const effectiveMark = resolveWebPlayerRelation(normalizedId, data.playerName, tabInfo, data.relationOverride);
     const team = normalizeTeam(effectiveMark?.team || 'neutral');
     const teamLabelMap: Record<string, string> = {
       friendly: '友军',
@@ -806,7 +834,7 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
       playerName,
       team: teamLabelMap[team] || teamLabelMap.neutral,
       teamColor,
-      town: String(tabInfo?.teamText || '').trim() || '-',
+      town: tabInfo?.serverLabel || '-',
       townColor,
       health: health === null ? '-' : String(Math.round(health)),
       armor: armor === null ? '-' : String(Math.round(armor)),
@@ -943,7 +971,7 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
   }
 
   function shouldFlushMapPlayerListUi() {
-    return settingsUi.isPlayerListVisible();
+    return settingsUi.isPlayerListVisible() || (settingsUi.isPanelVisible() && settingsUi.getCurrentPage() === 'display');
   }
 
   function flushVisiblePlayerUi(options: { forceSelector?: boolean; forceMapPlayerList?: boolean } = {}) {
@@ -1061,6 +1089,12 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
       const parsed = JSON.parse(raw);
       const normalized = sanitizeConfig(parsed);
       Object.assign(CONFIG, normalized);
+      const legacyRules = Array.isArray(parsed?.RELATION_RULES)
+        ? parsed.RELATION_RULES.some((rule: any) => rule?.field === 'prefixedName')
+        : parsed?.FRIENDLY_TAGS || parsed?.ENEMY_TAGS;
+      if (legacyRules || Object.values(parsed?.SERVER_LABEL_RULES || {}).some((rule: any) => rule?.source === 'prefixedName')) {
+        saveConfigToStorage();
+      }
     } catch (error) {
       console.warn('[TeamViewRelay Overlay] load settings failed:', error);
     }
@@ -1137,8 +1171,8 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
         Object.assign(CONFIG, parsed.config);
         saveConfigToStorage();
         settingsUi.fillFormFromConfig(CONFIG, (team) => getConfiguredTeamColor(team, CONFIG));
-        syncRelationUiState();
         rebuildDerivedPlayersForCurrentState();
+        syncRelationUiState();
         mapProjection.applyLatestSnapshotIfPossible(latestSnapshot);
         wsClient?.reconnect();
         flushVisiblePlayerUi({
@@ -1410,11 +1444,11 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
 
   function getPlayerDeriveConfigSignature() {
     return [
+      labelScope(CONFIG),
       normalizeDimension(CONFIG.TARGET_DIMENSION),
       String(CONFIG.ACCEPT_SERVER_RELATIONS),
       String(Boolean(CONFIG.AUTO_TEAM_FROM_NAME)),
-      String(CONFIG.FRIENDLY_TAGS || ''),
-      String(CONFIG.ENEMY_TAGS || ''),
+      JSON.stringify(CONFIG.RELATION_RULES),
       String(CONFIG.TEAM_COLOR_FRIENDLY || ''),
       String(CONFIG.TEAM_COLOR_ENEMY || ''),
       String(CONFIG.TEAM_COLOR_NEUTRAL || ''),
@@ -1423,7 +1457,8 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
 
   function rebuildDerivedPlayersForCurrentState() {
     const startedAt = performance.now();
-    invalidateAutoTeamTagCache();
+    refreshLabels();
+    refreshRules();
     rebuildAllDerivedPlayerCaches();
     lastPlayerDeriveMs = Math.max(0, performance.now() - startedAt);
   }
@@ -1563,6 +1598,13 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
     return `${url}|${roomCode}|${reconnectMs}|${dimension}`;
   }
 
+  function syncConnectionFormFromConfig() {
+    settingsUi.syncConnectionFormFromConfig(CONFIG);
+    rebuildDerivedPlayersForCurrentState();
+    mapProjection.applyLatestSnapshotIfPossible(latestSnapshot);
+    flushVisiblePlayerUi();
+  }
+
   // 切配置即切服务器:写入四项工作字段 → 存储 → 连接表单刷新 → 重连。
   // 重选当前活跃配置 = 把工作值恢复为该配置(有差异才动作,避免白折腾会话)
   function applyServerProfile(profileId: string) {
@@ -1660,12 +1702,12 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
   }
 
   const settingsUi = createSettingsUi({
+    readLabelSamples,
+    applyLabelRule,
+    relationEditor,
     page: PAGE,
     uiStyleText: UI_STYLE_TEXT,
     onAutoApply: () => {
-      applyFormToConfig();
-    },
-    onSave: () => {
       applyFormToConfig();
     },
     onSaveAdvanced: () => {
@@ -1769,7 +1811,7 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
         flushVisiblePlayerUi({ forceSelector: settingsUi.isPanelVisible() });
         return;
       }
-      if (page === 'main' && settingsUi.isPlayerListVisible()) {
+      if (shouldFlushMapPlayerListUi()) {
         flushVisiblePlayerUi({ forceMapPlayerList: true });
       }
     },
@@ -1841,7 +1883,7 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
           playerId: normalizedId,
           playerData,
           tabInfo,
-          renderedTownText: tabInfo && typeof tabInfo.teamText === 'string' ? tabInfo.teamText : '',
+          renderedTownText: tabInfo?.serverLabel || '',
           showPlayerText: Boolean(CONFIG.SHOW_ONLINE_PLAYER_TEXT),
           showTownInfo: Boolean(CONFIG.SHOW_LABEL_TOWN_INFO),
         };
@@ -2095,6 +2137,8 @@ import { createSettingsUi, type MapPlayerListItem } from './ui/settingsUi';
     loadConfigFromStorage();
     CONFIG.SERVER_URL = normalizeServerUrl(CONFIG.SERVER_URL) || DEFAULT_CONFIG.SERVER_URL;
     CONFIG.ROOM_CODE = normalizeRoomCode(CONFIG.ROOM_CODE);
+    refreshLabels();
+    refreshRules();
 
     // 预热 wasm zstd(CDN 懒加载,不阻塞建连):就绪后新建的连接才会在
     // WebTransport 门提供 zstd-dict 压缩套;失败静默降级为 [zstd, plain]。

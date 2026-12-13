@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { ChevronRight } from 'lucide-vue-next';
+import PlayerDataDialog from './PlayerDataDialog.vue';
+import type { RelationEditor } from '../../core/relationRules';
+import type { LabelRule, LabelSamples } from '../../core/serverLabel';
 import type { MapPlayerListItem } from '../settingsUi';
 import { stringifyDebugJson } from '../../utils/debugJson';
 import { filterMapPlayerList, normalizeServerUrl, transportKindFromUrl } from '../../utils/overlayUtils';
@@ -30,7 +34,6 @@ type OverlayUiState = {
   statusText: string;
   overview: OverviewState;
   dirty: {
-    mainText: boolean;
     connection: boolean;
     displayInputs: boolean;
   };
@@ -53,8 +56,8 @@ type OverlayUiState = {
       collectedAtUtcMs: number;
     };
     localMarkCount: number;
-    friendlyTagCount: number;
-    enemyTagCount: number;
+    ruleCount: number;
+    ruleCounts: number[];
     selectedResult: string;
     importVisible: boolean;
     importFallback: boolean;
@@ -120,8 +123,6 @@ type OverlayUiState = {
     BATTLE_CHUNK_DEBUG: boolean;
     ACCEPT_SERVER_RELATIONS: boolean;
     AUTO_TEAM_FROM_NAME: boolean;
-    FRIENDLY_TAGS: string;
-    ENEMY_TAGS: string;
     TEAM_COLOR_FRIENDLY: string;
     TEAM_COLOR_NEUTRAL: string;
     TEAM_COLOR_ENEMY: string;
@@ -238,9 +239,11 @@ type OverlayUiState = {
 };
 
 type OverlayUiActions = {
+  readLabelSamples: (includePositions?: boolean) => LabelSamples;
+  relationEditor: RelationEditor;
+  applyLabelRule: (scope: string, rule: LabelRule) => boolean;
   onClosePanel: () => void;
   onAutoApply: () => void;
-  onSave: () => void;
   onSaveAdvanced: () => void;
   onSaveDisplay: () => void;
   onExportConfig: () => void;
@@ -286,6 +289,8 @@ const quickLabels = ['侦查', '重点观察', '突击组', '运输', '危险'];
 
 const hasPlayers = computed(() => props.state.players.length > 0);
 const hasMapPlayers = computed(() => props.state.mapPlayers.length > 0);
+const nameExample = computed(() => props.state.mapPlayers.find(player => player.town !== '-')
+  ?? props.state.mapPlayers[0] ?? { playerName: 'Steve', team: '友军', town: '[孙策] [吴城]' });
 const playerListSearch = ref('');
 const includeOffline = ref(false);
 const filteredMapPlayers = computed(() => filterMapPlayerList(props.state.mapPlayers, playerListSearch.value));
@@ -352,21 +357,12 @@ function triggerAutoApply() {
   props.actions.onAutoApply();
 }
 
-function markMainTextDirty() {
-  props.state.dirty.mainText = true;
-}
-
 function markConnectionDirty() {
   props.state.dirty.connection = true;
 }
 
 function markDisplayInputsDirty() {
   props.state.dirty.displayInputs = true;
-}
-
-function saveMainText() {
-  props.actions.onSave();
-  props.state.dirty.mainText = false;
 }
 
 function saveConnectionSettings() {
@@ -605,7 +601,7 @@ function formatDimensionBucket(item: {
         </button>
         <button id="tvr-overlay-open-mark" type="button" class="n-link-btn n-quick-action" @click="setPage('mark')">
           <span>敌友关系</span>
-          <small>导入 Mod 档案与管理个人标记</small>
+          <small>识别规则、Mod 档案与个人标记</small>
         </button>
         <button id="tvr-overlay-open-display" type="button" class="n-link-btn n-quick-action" @click="setPage('display')">
           <span>显示设置</span>
@@ -613,7 +609,7 @@ function formatDimensionBucket(item: {
         </button>
         <button id="tvr-overlay-open-player-list" type="button" class="n-link-btn n-quick-action" @click="togglePlayerList">
           <span>地图玩家列表</span>
-          <small>搜索玩家或城镇</small>
+          <small>搜索玩家或标签</small>
         </button>
         <button id="tvr-overlay-refresh" type="button" class="n-link-btn n-quick-action" @click="actions.onRefresh">
           <span>立即重连</span>
@@ -640,8 +636,8 @@ function formatDimensionBucket(item: {
           v-model="playerListSearch"
           type="text"
           class="n-player-list-search"
-          aria-label="搜索玩家或城镇"
-          placeholder="搜索玩家/城镇"
+          aria-label="搜索玩家或标签"
+          placeholder="搜索玩家/标签"
         >
         <label class="n-check n-check-inline">
           <input v-model="includeOffline" type="checkbox" @change="actions.onTogglePlayerList(true, includeOffline)">
@@ -655,7 +651,7 @@ function formatDimensionBucket(item: {
             <tr>
               <th>玩家名称</th>
               <th>阵营</th>
-              <th>城镇</th>
+              <th>玩家标签</th>
               <th>血量</th>
               <th>盔甲值</th>
             </tr>
@@ -746,7 +742,7 @@ function formatDimensionBucket(item: {
             友方成员 {{ state.relation.preview.friendlyPlayerCount }}
           </div>
           <div class="n-dirty-hint">
-            将替换上一次 Mod 自动档案，并启用自动识别；逐玩家标记和手动标签保持不变。
+            将替换上一次 Mod 自动档案，并启用自动识别；逐玩家标记和自定义规则保持不变。
           </div>
         </template>
         <div class="n-btns full-width">
@@ -763,9 +759,18 @@ function formatDimensionBucket(item: {
         <strong>2. 接收服务端下发的敌友标记</strong>
         <input v-model="state.form.ACCEPT_SERVER_RELATIONS" @change="triggerAutoApply" id="tvr-accept-server-relations" type="checkbox" />
       </label>
-      <div class="n-section-copy full-width"><strong>3. Mod 自动档案</strong>（成员和城镇精确匹配）</div>
-      <div class="n-section-copy full-width"><strong>4. 手动标签</strong>（模糊包含，友方 {{ state.relation.friendlyTagCount }} / 敌方 {{ state.relation.enemyTagCount }} 项）</div>
+      <div class="n-section-copy full-width"><strong>3. 自定义敌友规则</strong>（按规则顺序匹配）</div>
+      <div class="n-section-copy full-width"><strong>4. Mod 自动档案</strong>（成员和城镇精确匹配）</div>
       <div class="n-dirty-hint full-width">按顺序采用首个匹配结果。手动标记为“中立”也会覆盖自动判定。</div>
+    </div>
+
+    <div class="n-card">
+      <div class="n-subtitle">自定义敌友规则</div>
+      <label class="n-check full-width" title="使用自定义规则和 Mod 档案识别敌友"><input v-model="state.form.AUTO_TEAM_FROM_NAME" @change="triggerAutoApply" id="tvr-overlay-auto-team" type="checkbox" />启用敌友自动识别</label>
+      <div class="n-section-copy full-width" v-if="state.relation.ruleCount">
+        已启用：友军 {{ state.relation.ruleCounts[0] }} 条 · 敌军 {{ state.relation.ruleCounts[1] }} 条 · 中立 {{ state.relation.ruleCounts[2] }} 条
+      </div>
+      <PlayerDataDialog :read="actions.readLabelSamples" :relations="actions.relationEditor" :enabled="state.form.AUTO_TEAM_FROM_NAME" :has-rules="!!state.relation.ruleCount" />
     </div>
 
     <div class="n-card">
@@ -816,22 +821,6 @@ function formatDimensionBucket(item: {
       </div>
     </div>
 
-    <div class="n-card">
-      <div class="n-subtitle">手动补充标签</div>
-      <div class="n-row">
-        <label>友军标签（逗号分隔，模糊包含匹配）</label>
-        <input v-model="state.form.FRIENDLY_TAGS" @input="markMainTextDirty" id="tvr-overlay-friendly-tags" type="text" placeholder="盟友城,队友" />
-      </div>
-      <div class="n-row">
-        <label>敌军标签（逗号分隔，模糊包含匹配）</label>
-        <input v-model="state.form.ENEMY_TAGS" @input="markMainTextDirty" id="tvr-overlay-enemy-tags" type="text" placeholder="敌对城,红队" />
-      </div>
-      <label class="n-check full-width"><input v-model="state.form.AUTO_TEAM_FROM_NAME" @change="triggerAutoApply" id="tvr-overlay-auto-team" type="checkbox" />启用 Mod 档案与手动标签自动识别</label>
-      <div class="n-btns">
-        <button id="tvr-overlay-save" type="button" class="n-btn-primary" :disabled="!state.dirty.mainText" @click="saveMainText">保存识别规则</button>
-      </div>
-      <div v-if="state.dirty.mainText" class="n-dirty-hint">标签规则已修改，点击“保存识别规则”后生效</div>
-    </div>
   </div>
 
   <div class="n-page" :class="{ active: state.page === 'display' }" id="tvr-overlay-page-display">
@@ -854,6 +843,20 @@ function formatDimensionBucket(item: {
       <label class="n-check"><input v-model="state.form.SHOW_OFFLINE_PLAYER_TOOLTIP" @change="triggerAutoApply" id="tvr-overlay-show-offline-player-tooltip" type="checkbox" />悬停显示最后在线时间和坐标</label>
     </div>
 
+    <div class="n-card name-settings">
+      <div class="n-subtitle">玩家名称显示</div>
+      <div class="full-width name-example" aria-live="polite">
+        <span>示例</span>
+        <b v-if="state.form.SHOW_LABEL_TEAM_INFO">[{{ nameExample.team }}]</b>
+        <b v-if="state.form.SHOW_LABEL_TOWN_INFO && nameExample.town !== '-'" class="example-tag">{{ nameExample.town }}</b>
+        {{ nameExample.playerName }}
+      </div>
+      <label class="n-check"><input v-model="state.form.SHOW_LABEL_TEAM_INFO" @change="triggerAutoApply" id="tvr-overlay-show-team-info" type="checkbox" /><span>显示敌友文字<small>友军、敌军、中立</small></span></label>
+      <button type="button" class="n-link-btn" @click="setPage('mark')">配置敌友关系<ChevronRight :size="15" /></button>
+      <label class="n-check"><input v-model="state.form.SHOW_LABEL_TOWN_INFO" @change="triggerAutoApply" id="tvr-overlay-show-town-info" type="checkbox" /><span>显示玩家标签<small>{{ nameExample.town === '-' ? '未匹配到标签' : nameExample.town }}</small></span></label>
+      <PlayerDataDialog :read="actions.readLabelSamples" :apply="actions.applyLabelRule" :enabled="state.form.SHOW_LABEL_TOWN_INFO" />
+    </div>
+
     <div class="n-card">
       <div class="n-subtitle">其他地图元素</div>
       <label class="n-check"><input v-model="state.form.SHOW_CAPTURE_INFO" @change="triggerAutoApply" id="tvr-overlay-show-capture-info" type="checkbox" />显示插旗信息</label>
@@ -861,9 +864,6 @@ function formatDimensionBucket(item: {
       <label class="n-check"><input v-model="state.form.SHOW_WAYPOINT_TEXT" @change="triggerAutoApply" id="tvr-overlay-show-waypoint-text" type="checkbox" />显示报点文字（文字左端对准报点坐标，带浅色半透明背景）</label>
       <label class="n-check"><input v-model="state.form.SHOW_HORSE_ENTITIES" @change="triggerAutoApply" id="tvr-overlay-show-horse-entities" type="checkbox" />是否显示马实体</label>
       <label class="n-check"><input v-model="state.form.SHOW_HORSE_TEXT" @change="triggerAutoApply" id="tvr-overlay-show-horse-text" type="checkbox" />显示马文字信息</label>
-      <div class="n-subtitle">全局地图文字</div>
-      <label class="n-check"><input v-model="state.form.SHOW_LABEL_TEAM_INFO" @change="triggerAutoApply" id="tvr-overlay-show-team-info" type="checkbox" />地图文字显示阵营信息</label>
-      <label class="n-check"><input v-model="state.form.SHOW_LABEL_TOWN_INFO" @change="triggerAutoApply" id="tvr-overlay-show-town-info" type="checkbox" />地图文字显示城镇信息</label>
       <label class="n-check"><input v-model="state.form.SHOW_COORDS" @change="triggerAutoApply" id="tvr-overlay-coords" type="checkbox" />显示坐标</label>
       <label class="n-check"><input v-model="state.form.SHOW_BATTLE_CHUNK_LAYER" @change="triggerAutoApply" id="tvr-overlay-show-battle-chunk-layer" type="checkbox" />显示战局区块色块层</label>
     </div>

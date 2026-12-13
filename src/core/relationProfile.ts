@@ -1,4 +1,6 @@
 import { PlayerRelationKind } from '../network/proto/teamviewer/v1/teamviewer_pb';
+import type { CompiledRules } from './relationRules';
+import type { TabPlayerInfo } from './tabPlayerLabel';
 
 export const RELATION_PROFILE_KIND = 'team_view_relay_relation_profile';
 export const RELATION_PROFILE_SCHEMA_VERSION = 1;
@@ -27,11 +29,12 @@ export type LocalPlayerMark = {
   updatedAt: number;
 };
 
-export type RelationSource = 'position_override' | 'local_mark' | 'mod_profile' | 'manual_tag' | 'none';
+export type RelationSource = 'position_override' | 'local_mark' | 'mod_profile' | 'custom_rule' | 'none';
 
 export type RelationResolution = {
   team: 'friendly' | 'neutral' | 'enemy';
   source: RelationSource;
+  ruleNumber?: number;
   mark: LocalPlayerMark | null;
 };
 
@@ -39,7 +42,7 @@ export type RelationPlayerInput = {
   playerId: string;
   playerName: string;
   townCandidates: string[];
-  visibleText: string;
+  tabInfo?: TabPlayerInfo | null;
 };
 
 type CompiledRelationProfile = {
@@ -249,8 +252,7 @@ export function resolvePersonalRelation(options: {
   localMarks: Record<string, LocalPlayerMark>;
   profile: RelationProfileV1 | null;
   automaticEnabled: boolean;
-  friendlyTags: string[];
-  enemyTags: string[];
+  rules: CompiledRules;
 }): RelationResolution {
   const playerId = normalizePlayerId(options.player.playerId);
   const localMark = playerId ? options.localMarks[playerId] ?? null : null;
@@ -259,6 +261,10 @@ export function resolvePersonalRelation(options: {
     return { team: 'enemy', source: 'position_override', mark: null };
   }
 
+  if (options.automaticEnabled) {
+    const match = options.rules.match(options.player.playerName, options.player.tabInfo);
+    if (match) return { team: match.team, source: 'custom_rule', ruleNumber: match.number, mark: null };
+  }
   if (options.automaticEnabled && options.profile) {
     const compiled = compileRelationProfile(options.profile);
     const playerName = normalizeRelationText(options.player.playerName);
@@ -274,15 +280,6 @@ export function resolvePersonalRelation(options: {
     }
   }
 
-  if (options.automaticEnabled) {
-    const visible = normalizeRelationText(options.player.visibleText);
-    if (visible && options.friendlyTags.some((tag) => visible.includes(tag))) {
-      return { team: 'friendly', source: 'manual_tag', mark: null };
-    }
-    if (visible && options.enemyTags.some((tag) => visible.includes(tag))) {
-      return { team: 'enemy', source: 'manual_tag', mark: null };
-    }
-  }
   return { team: 'neutral', source: 'none', mark: null };
 }
 
@@ -291,7 +288,7 @@ export function relationSourceLabel(source: RelationSource) {
     position_override: '位置来源指定',
     local_mark: '逐玩家标记',
     mod_profile: 'Mod 自动档案',
-    manual_tag: '手动标签',
+    custom_rule: '自定义规则',
     none: '未识别',
   }[source];
 }

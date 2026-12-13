@@ -71,7 +71,7 @@ export function buildLastSeenMarkerContent(options: {
   const playerName = String(tabInfo?.name || tabInfo?.autoName || data.playerName || data.playerUUID || playerId).trim() || playerId;
   const name = escapeHtml(playerName);
   const label = escapeHtml(lastSeenLocal);
-  const townText = String(tabInfo?.teamText || '').trim();
+  const townText = String(tabInfo?.serverLabel ?? tabInfo?.teamText ?? '').trim();
   const hasHistoricalTab = Boolean(tabInfo);
   const showIcon = Boolean(config.SHOW_OFFLINE_PLAYER_ICON);
   const showText = Boolean(config.SHOW_OFFLINE_PLAYER_TEXT);
@@ -164,6 +164,11 @@ type MapProjectionDeps = {
 };
 
 export function createMapProjection(deps: MapProjectionDeps) {
+  function positionRelation(id: string, data: Record<string, unknown>, tabInfo: ReturnType<MapProjectionDeps['getTabPlayerInfo']>) {
+    const override = typeof data.relationOverride === 'number' ? data.relationOverride : undefined;
+    return deps.resolvePlayerRelation(id, String(data.playerName || ''), tabInfo, override);
+  }
+
   const PAGE = deps.page;
   const CONFIG = deps.config;
   const GLOBAL_MAP_KEY_REGEX = /(map|leaflet|square)/i;
@@ -1645,7 +1650,6 @@ export function createMapProjection(deps: MapProjectionDeps) {
       if (reporterRow && typeof reporterRow === 'object') {
         addReporterName(names, (reporterRow as any).name);
         addReporterName(names, (reporterRow as any).displayName);
-        addReporterName(names, (reporterRow as any).prefixedName);
       }
     }
 
@@ -2031,7 +2035,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
       data.offlineDetectedAtUtcMs,
       data.tabInfo?.name,
       data.tabInfo?.autoName,
-      data.tabInfo?.teamText,
+      data.tabInfo?.serverLabel,
       data.tabInfo?.teamColor,
       data.relation?.team,
       data.relation?.color,
@@ -2193,8 +2197,7 @@ export function createMapProjection(deps: MapProjectionDeps) {
     }
     const tabPlayerId = String(data.playerUUID || playerKey);
     const tabInfo = deps.getTabPlayerInfo(tabPlayerId);
-    const playerName = String(tabInfo?.name || tabInfo?.autoName || data.playerName || data.playerUUID || playerKey);
-    const relation = deps.resolvePlayerRelation(tabPlayerId, playerName, tabInfo, data.relationOverride);
+    const relation = positionRelation(tabPlayerId, data, tabInfo);
     upsertLastSeenMarker(map, playerKey, { ...data, x, y, z, tabInfo, relation });
   }
 
@@ -2653,11 +2656,11 @@ export function createMapProjection(deps: MapProjectionDeps) {
         const health = readNumber(data.health);
         const name = String(data.playerName || data.playerUUID || playerId);
         const tabInfo = deps.getTabPlayerInfo(String(playerId));
-        const effectiveMark = deps.resolvePlayerRelation(String(playerId), name, tabInfo, data.relationOverride);
+        const effectiveMark = positionRelation(String(playerId), data, tabInfo);
 
-        const townInfo = tabInfo && tabInfo.teamText
+        const townInfo = tabInfo?.serverLabel
           ? {
-              text: tabInfo.teamText,
+              text: tabInfo.serverLabel,
               color: tabInfo.teamColor || null,
             }
           : null;
@@ -2893,11 +2896,11 @@ export function createMapProjection(deps: MapProjectionDeps) {
     const health = readNumber(data.health);
     const name = String(data.playerName || data.playerUUID || playerId);
     const tabInfo = deps.getTabPlayerInfo(String(playerId));
-    const effectiveMark = deps.resolvePlayerRelation(String(playerId), name, tabInfo, data.relationOverride);
+    const effectiveMark = positionRelation(String(playerId), data, tabInfo);
 
-    const townInfo = tabInfo && tabInfo.teamText
+    const townInfo = tabInfo?.serverLabel
       ? {
-          text: tabInfo.teamText,
+          text: tabInfo.serverLabel,
           color: tabInfo.teamColor || null,
         }
       : null;

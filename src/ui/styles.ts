@@ -1,4 +1,7 @@
+import labelStyles from './serverLabel.css?inline';
+
 export const UI_STYLE_TEXT = `
+  ${labelStyles}
   :host {
     --nmc-bg-main: rgba(245, 252, 255, 0.52);
     --nmc-bg-panel: rgba(255, 255, 255, 0.62);

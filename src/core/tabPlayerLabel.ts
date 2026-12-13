@@ -1,12 +1,16 @@
 import { parseMcDisplayName } from '../utils/overlayUtils';
 
+type TextSpan = { text: string; colorArgb?: number; bold?: boolean; italic?: boolean };
+
 export type TabPlayerInfo = {
   name: string;
   teamText: string;
+  serverLabel?: string;
+  scoreboardColor: string | null;
+  spans: Partial<Record<'displayNameRaw' | 'scoreboardPrefix' | 'scoreboardSuffix', TextSpan[]>>;
   teamColor: string | null;
   autoName: string | null;
   displayNameRaw: string;
-  prefixedName: string;
   scoreboardTeamId: string;
   scoreboardPrefix: string;
   scoreboardSuffix: string;
@@ -40,23 +44,28 @@ export function createTabPlayerInfoFromNode(node: unknown): TabPlayerInfo | null
   const playerId = readText(value.uuid || value.id);
   if (!playerId) return null;
 
-  const prefixedName = readText(value.scoreboardPrefix || value.prefixedName);
-  const suffixName = readText(value.scoreboardSuffix);
+  const prefix = readText(value.scoreboardPrefix) || readText(value.formattedScoreboardPrefix?.plainText) || readText(value.prefixedName);
+  const suffixName = readText(value.scoreboardSuffix || value.formattedScoreboardSuffix?.plainText);
   const displayNameRaw = readText(value.displayName || value.formattedDisplayName?.plainText);
   const name = readText(value.name);
   const parsedDisplay = parseMcDisplayName(displayNameRaw);
 
   return {
     name,
-    // scoreboards expose raw implementation prefixes; only a resolved TAB
-    // display may provide a town label for the overlay.
+    // Relation matching and source selection must not depend on display preferences.
     teamText: parsedDisplay.teamText,
     teamColor: parsedDisplay.color || readColor(value),
-    autoName: name || parsedDisplay.plain || displayNameRaw || prefixedName || null,
+    autoName: name || parsedDisplay.plain || displayNameRaw || prefix || null,
     displayNameRaw,
-    prefixedName,
     scoreboardTeamId: readText(value.scoreboardTeamId || value.teamId),
-    scoreboardPrefix: readText(value.scoreboardPrefix),
+    scoreboardPrefix: prefix,
+    spans: {
+      displayNameRaw: value.formattedDisplayName?.spans,
+      scoreboardPrefix: value.formattedScoreboardPrefix?.spans,
+      scoreboardSuffix: value.formattedScoreboardSuffix?.spans,
+    },
+    scoreboardColor: typeof value.scoreboardColorRgb === 'number'
+      ? `#${(value.scoreboardColorRgb & 0xffffff).toString(16).padStart(6, '0')}` : null,
     scoreboardSuffix: suffixName,
     matchedBy: 'uuid',
   };

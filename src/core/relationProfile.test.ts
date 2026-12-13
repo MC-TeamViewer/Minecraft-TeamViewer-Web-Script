@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as networkSchemas from '../network/networkSchemas';
+import { compileRelationRules } from './relationRules';
 import {
   normalizePlayerId,
   parseManualRelationTags,
@@ -64,9 +65,9 @@ describe('personal relation precedence', () => {
 
   it('uses a hostile position only when no player mark is present', () => {
     const options = {
-      player: { playerId: PLAYER_ID, playerName: 'Alice', townCandidates: [], visibleText: '' },
+      player: { playerId: PLAYER_ID, playerName: 'Alice', townCandidates: [] },
       localMarks: {},
-      automaticEnabled: false, profile: null, friendlyTags: [], enemyTags: [],
+      automaticEnabled: false, profile: null, rules: compileRelationRules([]),
     };
     for (const team of ['friendly', 'neutral', 'enemy']) {
       const localMarks = sanitizeLocalPlayerMarks({ [PLAYER_ID]: { team, label: 'custom', color: '#112233' } });
@@ -84,12 +85,11 @@ describe('personal relation precedence', () => {
     }
   });
 
-  it('uses local mark, Mod profile and manual tags in that order', () => {
+  it('uses local mark, server override, custom rules and Mod profile in that order', () => {
     const player = {
       playerId: PLAYER_ID,
       playerName: 'Alice',
       townCandidates: ['东京'],
-      visibleText: '[东京] Alice 友军补充',
     };
     const localMarks = sanitizeLocalPlayerMarks({
       [PLAYER_ID]: { team: 'neutral', color: '#999999', label: '例外', updatedAt: 10 },
@@ -98,20 +98,22 @@ describe('personal relation precedence', () => {
       player,
       profile: profile(),
       automaticEnabled: true,
-      friendlyTags: parseManualRelationTags('友军补充'),
-      enemyTags: [],
+      rules: compileRelationRules([{ id: 'a', enabled: true, field: 'name', operator: 'equals', value: 'alice', team: 'neutral' }]),
     };
     expect(resolvePersonalRelation({ ...common, localMarks }).source).toBe('local_mark');
     expect(resolvePersonalRelation({ ...common, localMarks: {}, relationOverride: 3 }).source).toBe('position_override');
     expect(resolvePersonalRelation({ ...common, localMarks: {} })).toMatchObject({
+      team: 'neutral', source: 'custom_rule', ruleNumber: 1,
+    });
+    expect(resolvePersonalRelation({ ...common, localMarks: {}, rules: compileRelationRules([]) })).toMatchObject({
       team: 'friendly',
       source: 'mod_profile',
     });
     expect(resolvePersonalRelation({
       ...common,
       localMarks: {},
-      profile: profile({ friendlyPlayerNames: [], friendlyTowns: ['马德里'], enemyTowns: [] }),
-    })).toMatchObject({ team: 'friendly', source: 'manual_tag' });
+      automaticEnabled: false,
+    })).toMatchObject({ team: 'neutral', source: 'none' });
   });
 
   it('keeps explicit local marks active when automatic recognition is disabled', () => {
@@ -119,12 +121,11 @@ describe('personal relation precedence', () => {
       [PLAYER_ID]: { team: 'enemy', color: '#ff0000', label: '', updatedAt: 10 },
     });
     expect(resolvePersonalRelation({
-      player: { playerId: PLAYER_ID, playerName: 'Alice', townCandidates: ['罗马'], visibleText: '' },
+      player: { playerId: PLAYER_ID, playerName: 'Alice', townCandidates: ['罗马'] },
       localMarks: marks,
       profile: profile(),
       automaticEnabled: false,
-      friendlyTags: [],
-      enemyTags: [],
+      rules: compileRelationRules([]),
     })).toMatchObject({ team: 'enemy', source: 'local_mark' });
   });
 });
